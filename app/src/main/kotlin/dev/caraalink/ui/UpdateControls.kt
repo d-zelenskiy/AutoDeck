@@ -49,6 +49,7 @@ import java.io.File
 fun UpdateRow() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val uriHandler = LocalUriHandler.current
     var checking by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<UpdateChecker.Result.Failed?>(null) }
     var available by remember { mutableStateOf<UpdateChecker.Release?>(null) }
@@ -85,15 +86,23 @@ fun UpdateRow() {
             onDismissRequest = { failure = null },
             title = { Text(stringResource(R.string.settings_update)) },
             text = {
-                Text(
-                    if (failed.rateLimited) stringResource(R.string.update_error_rate_limited)
-                    else stringResource(R.string.update_error, failed.message),
-                )
+                Text(when (failed.reason) {
+                    UpdateChecker.Failure.RATE_LIMITED -> stringResource(R.string.update_error_rate_limited)
+                    UpdateChecker.Failure.NETWORK -> stringResource(R.string.update_error_network)
+                    UpdateChecker.Failure.SERVER -> stringResource(R.string.update_error_server)
+                    UpdateChecker.Failure.NO_RELEASE -> stringResource(R.string.update_error_no_release)
+                })
             },
             confirmButton = {
                 TextButton(onClick = { failure = null }) {
                     Text(stringResource(R.string.close), fontWeight = FontWeight.Bold)
                 }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    runCatching { uriHandler.openUri(UpdateChecker.RELEASES_URL) }
+                    failure = null
+                }) { Text(stringResource(R.string.update_open_release)) }
             },
         )
     }
@@ -160,6 +169,13 @@ private fun UpdateAvailableDialog(release: UpdateChecker.Release, onDismiss: () 
                                 downloaded = file
                                 downloading = false
                                 startInstall(file)
+                            } catch (e: UpdateChecker.HttpStatusException) {
+                                downloading = false
+                                error = when (e.code) {
+                                    403, 429 -> context.getString(R.string.update_error_rate_limited)
+                                    404 -> context.getString(R.string.update_error_no_release)
+                                    else -> context.getString(R.string.update_error_server)
+                                }
                             } catch (e: Exception) {
                                 downloading = false
                                 error = e.message ?: e.javaClass.simpleName

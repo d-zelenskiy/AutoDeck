@@ -26,9 +26,9 @@ android {
         // Single source of truth is gradle.properties (appVersionName/appVersionCode);
         // CI can still override with -PversionCode / -PversionName.
         versionCode = providers.gradleProperty("versionCode").orNull?.toInt()
-            ?: providers.gradleProperty("appVersionCode").orNull?.toInt() ?: 4
+            ?: providers.gradleProperty("appVersionCode").orNull?.toInt() ?: 5
         versionName = providers.gradleProperty("versionName").orNull
-            ?: providers.gradleProperty("appVersionName").orNull ?: "0.1.3"
+            ?: providers.gradleProperty("appVersionName").orNull ?: "0.1.4"
         buildConfigField("String", "GIT_SHA", "\"${gitSha()}\"")
     }
 

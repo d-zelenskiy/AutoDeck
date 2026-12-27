@@ -215,6 +215,9 @@
     <string name="update_latest">عندك آخر إصدار</string>
     <string name="update_error">تعذّر فحص التحديثات: %1$s</string>
     <string name="update_error_rate_limited">GitHub حاليًا يحدّ من فحص التحديثات. جرّب بعد كم دقيقة.</string>
+    <string name="update_error_network">تعذّر الاتصال بـ GitHub. تحقّق من اتصال الإنترنت وجرّب مرة ثانية.</string>
+    <string name="update_error_server">GitHub غير متاح مؤقتًا. جرّب لاحقًا.</string>
+    <string name="update_error_no_release">ما لقينا إصدار منشور على GitHub. افتح صفحة الإصدارات للتحقق يدويًا.</string>
     <string name="update_available_title">تحديث متاح: %1$s</string>
     <string name="update_download">تنزيل وتثبيت</string>
     <string name="update_downloading">جاري تنزيل التحديث…</string>

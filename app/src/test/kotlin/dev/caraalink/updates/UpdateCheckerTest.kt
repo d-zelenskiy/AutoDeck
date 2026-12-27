@@ -24,6 +24,13 @@ class UpdateCheckerTest {
         assertFalse(UpdateChecker.isNewer("0.1.1", "0.1.2"))
         assertTrue(UpdateChecker.isNewer("0.2.0", "0.1.9"))
         assertTrue(UpdateChecker.isNewer("v0.1.10", "0.1.9"))
+        // Date-like semver must not be mistaken for day.month.year.
+        assertTrue(UpdateChecker.isNewer("2.1.10", "1.12.10"))
+        // Stable release beats pre-release of the same core version.
+        assertTrue(UpdateChecker.isNewer("0.1.2", "0.1.2-alpha.5"))
+        assertFalse(UpdateChecker.isNewer("0.1.2-alpha.5", "0.1.2"))
+        assertTrue(UpdateChecker.isNewer("0.1.2-alpha.10", "0.1.2-alpha.9"))
+        assertFalse(UpdateChecker.isNewer("nightly", "0.1.2"))
     }
 
     @Test fun parsesAtomFeedAndBuildsApkUrl() {
@@ -52,25 +59,35 @@ class UpdateCheckerTest {
         assertTrue(UpdateChecker.isNewer(release.version, "0.1.2"))
     }
 
-    @Test fun parsesReleaseAndPicksApkAsset() {
-        val json = """
-            {
-              "tag_name": "v28.12.26",
-              "name": "AutoDeck 28.12.26",
-              "body": "Fixes and things",
-              "html_url": "https://github.com/d-zelenskiy/AutoDeck/releases/tag/v28.12.26",
-              "assets": [
-                {"name": "notes.txt", "browser_download_url": "https://example.com/notes.txt"},
-                {"name": "AutoDeck.apk", "browser_download_url": "https://example.com/AutoDeck.apk"}
-              ]
-            }
+    @Test fun skipsPrereleaseEntriesInFeed() {
+        val xml = """
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry>
+                <link rel="alternate" type="text/html" href="https://github.com/d-zelenskiy/AutoDeck/releases/tag/v0.1.3-alpha.7"/>
+                <title>AutoDeck 0.1.3 alpha #7</title>
+              </entry>
+              <entry>
+                <link rel="alternate" type="text/html" href="https://github.com/d-zelenskiy/AutoDeck/releases/tag/v0.1.2"/>
+                <title>AutoDeck 0.1.2</title>
+              </entry>
+            </feed>
         """.trimIndent()
-        val release = UpdateChecker.parseRelease(json)
+        val release = UpdateChecker.parseFeed(xml)
         assertNotNull(release)
-        assertEquals("v28.12.26", release!!.tag)
-        assertEquals("28.12.26", release.version)
-        assertEquals("Fixes and things", release.notes)
-        assertEquals("https://example.com/AutoDeck.apk", release.apkUrl)
-        assertTrue(UpdateChecker.isNewer(release.version, "27.12.26"))
+        assertEquals("v0.1.2", release!!.tag)
+    }
+
+    @Test fun picksHighestStableVersionFromFeed() {
+        val xml = """
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry>
+                <link rel="alternate" href="https://github.com/d-zelenskiy/AutoDeck/releases/tag/v0.1.2"/>
+              </entry>
+              <entry>
+                <link rel="alternate" href="https://github.com/d-zelenskiy/AutoDeck/releases/tag/v0.1.10"/>
+              </entry>
+            </feed>
+        """.trimIndent()
+        assertEquals("v0.1.10", UpdateChecker.parseFeed(xml)?.tag)
     }
 }

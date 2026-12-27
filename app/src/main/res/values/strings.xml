@@ -262,6 +262,9 @@
     <string name="update_latest">You have the latest version</string>
     <string name="update_error">Couldn\'t check updates: %1$s</string>
     <string name="update_error_rate_limited">GitHub is temporarily limiting update checks. Try again in a few minutes.</string>
+    <string name="update_error_network">Couldn\'t reach GitHub. Check your internet connection and try again.</string>
+    <string name="update_error_server">GitHub is temporarily unavailable. Try again later.</string>
+    <string name="update_error_no_release">Couldn\'t find a published release on GitHub. Open the releases page to check manually.</string>
     <string name="update_available_title">Update available: %1$s</string>
     <string name="update_download">Download and install</string>
     <string name="update_downloading">Downloading the update…</string>

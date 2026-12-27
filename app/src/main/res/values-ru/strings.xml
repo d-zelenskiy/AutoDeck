@@ -259,6 +259,9 @@
     <string name="update_latest">У вас последняя версия</string>
     <string name="update_error">Не удалось проверить обновления: %1$s</string>
     <string name="update_error_rate_limited">GitHub временно ограничил проверку обновлений. Попробуйте через несколько минут.</string>
+    <string name="update_error_network">Не удалось связаться с GitHub. Проверьте подключение к интернету и попробуйте ещё раз.</string>
+    <string name="update_error_server">GitHub временно недоступен. Попробуйте позже.</string>
+    <string name="update_error_no_release">На GitHub не найден опубликованный выпуск. Откройте страницу релизов, чтобы проверить вручную.</string>
     <string name="update_available_title">Доступно обновление: %1$s</string>
     <string name="update_download">Скачать и установить</string>
     <string name="update_downloading">Скачиваем обновление…</string>
