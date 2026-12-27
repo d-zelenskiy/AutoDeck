@@ -1,7 +1,7 @@
 name: Alpha Release
 # Every push to alpha (or a manual run) builds a signed release APK and
 # publishes it as a GitHub pre-release without touching the main release.
-run-name: "Alpha Release 0.1.0 #${{ github.run_number }}"
+run-name: "Alpha Release 0.1.1 #${{ github.run_number }}"
 
 on:
   push:
@@ -23,8 +23,10 @@ jobs:
 
       - name: Version
         run: |
-          echo "VERSION_NAME=0.1.0" >> "$GITHUB_ENV"
-          echo "VERSION_CODE=1" >> "$GITHUB_ENV"
+          VERSION_NAME=$(sed -n 's/^appVersionName=//p' gradle.properties)
+          VERSION_CODE=$(sed -n 's/^appVersionCode=//p' gradle.properties)
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v6

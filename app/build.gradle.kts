@@ -23,9 +23,12 @@ android {
         applicationId = "dev.dzelenskiy.autodeck"
         minSdk = 29
         targetSdk = 34
-        // CI release builds pass -PversionCode / -PversionName; local builds keep these defaults.
-        versionCode = providers.gradleProperty("versionCode").orNull?.toInt() ?: 1
-        versionName = providers.gradleProperty("versionName").orNull ?: "0.1.0"
+        // Single source of truth is gradle.properties (appVersionName/appVersionCode);
+        // CI can still override with -PversionCode / -PversionName.
+        versionCode = providers.gradleProperty("versionCode").orNull?.toInt()
+            ?: providers.gradleProperty("appVersionCode").orNull?.toInt() ?: 2
+        versionName = providers.gradleProperty("versionName").orNull
+            ?: providers.gradleProperty("appVersionName").orNull ?: "0.1.1"
         buildConfigField("String", "GIT_SHA", "\"${gitSha()}\"")
     }
 
