@@ -354,4 +354,5 @@
     <string name="settings_standalone_carapps">تطبيقات السيارة المستقلة على شاشة السيارة</string>
     <string name="settings_standalone_carapps_summary">ابدأ بـ Car Apps بدل محاكاة Android Auto (ألفا)</string>
     <string name="fgs_carapps">Car Apps معروض على شاشة السيارة</string>
+    <string name="dev_car_apps_preview">معاينة Car Apps (بدون Android Auto)</string>
 </resources>

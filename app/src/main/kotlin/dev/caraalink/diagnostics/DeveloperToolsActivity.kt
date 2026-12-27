@@ -58,6 +58,9 @@ class DeveloperToolsActivity : Activity() {
         root.addView(button(getString(dev.caraalink.R.string.dev_car_preview)) {
             startActivity(Intent(this@DeveloperToolsActivity, dev.caraalink.aa.AaPreviewActivity::class.java))
         })
+        root.addView(button(getString(dev.caraalink.R.string.dev_car_apps_preview)) {
+            startActivity(Intent(this@DeveloperToolsActivity, dev.caraalink.carapp.CarAppsPreviewActivity::class.java))
+        })
         root.addView(button(getString(dev.caraalink.R.string.dev_connection_diagnostics)) {
             startActivity(Intent(this@DeveloperToolsActivity, ConnectionDiagnosticsActivity::class.java))
         })

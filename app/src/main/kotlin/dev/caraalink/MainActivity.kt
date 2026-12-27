@@ -57,6 +57,7 @@ class MainActivity : ComponentActivity() {
         }
         maybeAutoStartOnAttach(intent)
         maybeStartAaTls(intent)
+        maybeStartCarAppsPreview(intent)
         val firstScreen = if (AppSettings.setupComplete(this)) Screen.HOME else Screen.SETUP
         setContent {
             AaBridgeTheme {
@@ -172,6 +173,13 @@ class MainActivity : ComponentActivity() {
         Toast.makeText(this, "AA TLS receiver: ${mode.name}/${role.name}", Toast.LENGTH_SHORT).show()
     }
 
+    /** Debug-build-only shortcut to the on-phone Car Apps preview: --ez car_apps_preview true */
+    private fun maybeStartCarAppsPreview(intent: Intent?) {
+        if (intent?.getBooleanExtra("car_apps_preview", false) != true) return
+        if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) return
+        startActivity(Intent(this, dev.caraalink.carapp.CarAppsPreviewActivity::class.java))
+    }
+
     private fun maybeAutoStartOnAttach(intent: Intent?) {
         if (intent?.action != UsbManager.ACTION_USB_ACCESSORY_ATTACHED) return
         @Suppress("DEPRECATION")
@@ -230,6 +238,7 @@ class MainActivity : ComponentActivity() {
         Log.i(TAG, "onNewIntent: action=${intent.action}")
         maybeAutoStartOnAttach(intent)
         maybeStartAaTls(intent)
+        maybeStartCarAppsPreview(intent)
     }
 
 }
