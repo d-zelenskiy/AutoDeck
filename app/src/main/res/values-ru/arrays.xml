@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="resolution_mode_entries">
+        <item>Как на головном устройстве (авто)</item>
+        <item>Свой размер</item>
+    </string-array>
+    <string-array name="resolution_mode_values">
+        <item>auto</item>
+        <item>custom</item>
+    </string-array>
+
+    <string-array name="car_orientation_entries">
+        <item>Определять по автомобилю</item>
+        <item>Альбомная (широкий экран)</item>
+        <item>Портретная (высокий экран)</item>
+    </string-array>
+    <string-array name="car_orientation_values">
+        <item>auto</item>
+        <item>landscape</item>
+        <item>portrait</item>
+    </string-array>
+
+    <string-array name="frame_rate_entries">
+        <item>24 кадра/с</item>
+        <item>30 кадров/с</item>
+        <item>60 кадров/с</item>
+    </string-array>
+    <string-array name="frame_rate_values">
+        <item>24</item>
+        <item>30</item>
+        <item>60</item>
+    </string-array>
+
+    <string-array name="sample_rate_entries">
+        <item>44,1 кГц</item>
+        <item>48 кГц</item>
+    </string-array>
+    <string-array name="sample_rate_values">
+        <item>44100</item>
+        <item>48000</item>
+    </string-array>
+
+    <string-array name="aa_fill_mode_entries">
+        <item>Вписать (видно всё, чёрные поля)</item>
+        <item>Заполнить (на весь экран, немного обрезает)</item>
+    </string-array>
+    <string-array name="aa_fill_mode_values">
+        <item>fit</item>
+        <item>fill</item>
+    </string-array>
+
+    <string-array name="aa_audio_route_entries">
+        <item>Bluetooth при подключении, иначе телефон</item>
+        <item>Всегда микрофон и динамик телефона</item>
+        <item>Телефон сам воспроизводит музыку и подсказки (через свой Bluetooth в авто)</item>
+    </string-array>
+    <string-array name="aa_audio_route_values">
+        <item>bt_preferred</item>
+        <item>device_only</item>
+        <item>phone_direct</item>
+    </string-array>
+
+    <string-array name="usb_role_entries">
+        <item>Авто (подтверждено: accessory)</item>
+        <item>Принудительно accessory</item>
+        <item>Принудительно host</item>
+    </string-array>
+    <string-array name="usb_role_values">
+        <item>auto</item>
+        <item>accessory</item>
+        <item>host</item>
+    </string-array>
+</resources>

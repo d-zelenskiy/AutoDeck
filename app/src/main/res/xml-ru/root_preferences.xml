@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.preference.PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <PreferenceCategory android:title="Видео">
+        <ListPreference
+            android:key="car_orientation"
+            android:title="Форма экрана автомобиля"
+            android:summary="Определяется по головному устройству автоматически; меняйте, только если определено неверно"
+            android:entries="@array/car_orientation_entries"
+            android:entryValues="@array/car_orientation_values"
+            android:defaultValue="auto" />
+        <ListPreference
+            android:key="video_resolution_mode"
+            android:title="Разрешение"
+            android:summary="Подстраиваться под дисплей головного устройства или задать свой размер"
+            android:entries="@array/resolution_mode_entries"
+            android:entryValues="@array/resolution_mode_values"
+            android:defaultValue="auto" />
+        <EditTextPreference
+            android:key="video_resolution_custom_width"
+            android:title="Своя ширина (px)"
+            android:inputType="number" />
+        <EditTextPreference
+            android:key="video_resolution_custom_height"
+            android:title="Своя высота (px)"
+            android:inputType="number" />
+        <ListPreference
+            android:key="video_frame_rate"
+            android:title="Целевая частота кадров"
+            android:entries="@array/frame_rate_entries"
+            android:entryValues="@array/frame_rate_values"
+            android:defaultValue="30" />
+        <EditTextPreference
+            android:key="video_bitrate_kbps"
+            android:title="Битрейт видео (кбит/с)"
+            android:inputType="number"
+            android:defaultValue="6000" />
+        <SwitchPreferenceCompat
+            android:key="video_adaptive_bitrate"
+            android:title="Адаптивный битрейт"
+            android:summary="Снижать битрейт при потере кадров или отставании канала и возвращать его, когда картинка стабильна"
+            android:defaultValue="true" />
+        <SwitchPreferenceCompat
+            android:key="video_thermal_throttle"
+            android:title="Термотроттлинг"
+            android:summary="Снижать битрейт при нагреве телефона, чтобы трансляция оставалась плавной"
+            android:defaultValue="true" />
+        <SwitchPreferenceCompat
+            android:key="video_dpi_auto"
+            android:title="Автоопределение DPI"
+            android:summary="Использовать собственную плотность экрана телефона для сессии AA"
+            android:defaultValue="true" />
+        <EditTextPreference
+            android:key="video_dpi_manual"
+            android:title="DPI вручную"
+            android:summary="Используется только при выключенном автоопределении"
+            android:inputType="number"
+            android:defaultValue="160" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="Звук">
+        <ListPreference
+            android:key="audio_sample_rate"
+            android:title="Частота дискретизации"
+            android:entries="@array/sample_rate_entries"
+            android:entryValues="@array/sample_rate_values"
+            android:defaultValue="48000" />
+        <SwitchPreferenceCompat
+            android:key="audio_stereo"
+            android:title="Стерео"
+            android:defaultValue="true" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="Android Auto">
+        <Preference
+            android:key="car_profiles"
+            android:title="Профили автомобилей"
+            android:summary="Сохраняйте и загружайте видео- и AA-настройки для каждого автомобиля (форма экрана, разрешение, режим заполнения и т. д.)" />
+        <SwitchPreferenceCompat
+            android:key="video_downscale_720p"
+            android:title="Понижать разрешение"
+            android:summary="Отправлять в AA кадр 720p вместо 1080p — меньше пикселей на тот же адаптивный битрейт, меньше «квадратиков». Не зависит от своей ширины/высоты ниже."
+            android:defaultValue="true" />
+        <ListPreference
+            android:key="aa_fill_mode"
+            android:title="Заполнение экрана автомобиля"
+            android:summary="У AA нет разрешения под форму экрана этого автомобиля, поэтому без одного из вариантов не обойтись"
+            android:entries="@array/aa_fill_mode_entries"
+            android:entryValues="@array/aa_fill_mode_values"
+            android:defaultValue="fit" />
+        <ListPreference
+            android:key="aa_audio_route"
+            android:title="Микрофон / динамик для Android Auto"
+            android:summary="Какое устройство отвечает за звук и микрофон Android Auto"
+            android:entries="@array/aa_audio_route_entries"
+            android:entryValues="@array/aa_audio_route_values"
+            android:defaultValue="phone_direct" />
+        <SwitchPreferenceCompat
+            android:key="aa_auto_crop"
+            android:title="Автообрезка под форму экрана"
+            android:summary="Рассчитывает обрезку видео AA автоматически по реальному размеру экрана автомобиля вместо простых чёрных полей. Выключите, если картинка выглядит хуже, чем при «Вписать»/«Заполнить»."
+            android:defaultValue="true" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="Подключение">
+        <SwitchPreferenceCompat
+            android:key="auto_reconnect_usb"
+            android:title="Автопереподключение"
+            android:summary="Переподключаться автоматически при обрыве USB-соединения"
+            android:defaultValue="true" />
+        <SwitchPreferenceCompat
+            android:key="auto_connect_wireless"
+            android:title="Подключаться автоматически при открытии приложения"
+            android:summary="Искать запомненный беспроводной автомобиль сразу при открытии AutoDeck"
+            android:defaultValue="true" />
+        <SwitchPreferenceCompat
+            android:key="auto_switch_wireless"
+            android:title="Переключаться на Wi‑Fi после отключения кабеля"
+            android:summary="После отсоединения USB подождать 3 секунды и подключиться к запомненному беспроводному автомобилю, если он рядом"
+            android:defaultValue="false" />
+        <ListPreference
+            android:key="usb_role_override"
+            android:title="Переопределение USB-роли (отладка)"
+            android:summary="Подтверждено: телефон — USB-аксессуар, головное устройство — хост. Меняйте только для тестов."
+            android:entries="@array/usb_role_entries"
+            android:entryValues="@array/usb_role_values"
+            android:defaultValue="auto" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="Отладка">
+        <SwitchPreferenceCompat
+            android:key="debug_verbose_logging"
+            android:title="Сниффер протокола"
+            android:summary="Логировать каждое управляющее сообщение CarbitLink/Android Auto с HEX-превью, включая видео- и аудиокадры (шумно — экспорт в «Инструментах разработчика»)"
+            android:defaultValue="false" />
+        <SwitchPreferenceCompat
+            android:key="debug_overlay"
+            android:title="Отладочный оверлей на экране"
+            android:summary="Показывать fps/битрейт/потери поверх зеркалирования, сессии AA и собственного экрана приложения"
+            android:defaultValue="false" />
+        <SwitchPreferenceCompat
+            android:key="auto_save_crash_log"
+            android:title="Автосохранение лога сбоя в «Загрузки»"
+            android:summary="При сбое автоматически сохранять текущий лог в «Загрузки» — не придётся искать его в «Инструментах разработчика»"
+            android:defaultValue="true" />
+        <Preference
+            android:key="developer_tools"
+            android:title="Инструменты разработчика"
+            android:summary="Экспорт логов, Car Preview" />
+    </PreferenceCategory>
+
+</androidx.preference.PreferenceScreen>
