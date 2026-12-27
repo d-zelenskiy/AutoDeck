@@ -105,6 +105,8 @@ class CarAppConnection(
     private var navManager: INavigationManager? = null
     @Volatile private var surfaceCallback: ISurfaceCallback? = null
     private var bound = false
+    /** Set by release(); in-flight bind/handshake callbacks must not revive a released connection. */
+    @Volatile private var released = false
     /** Set once [cleanup] has run, so a subscribeCarHardwareResult racing in on a binder thread doesn't re-add a listener nothing will remove. */
     @Volatile private var cleanedUp = false
     @Volatile private var visible = false
@@ -139,6 +141,7 @@ class CarAppConnection(
         pendingIntent = intent
         status = Status.CONNECTING
         error = null
+        released = false
         cleanedUp = false
         val bindIntent = Intent(CarAppInfo.SERVICE_ACTION).setComponent(info.service)
         // A second session of the same app, for the cluster display: the library tells them apart by SessionInfo.
@@ -188,6 +191,8 @@ class CarAppConnection(
     }
 
     fun release() {
+        released = true
+        pendingIntent = null
         visible = false
         if (status == Status.READY) applyVisibility()
         surfaceOwner?.let { surfaceDestroyed(it) }
@@ -253,6 +258,10 @@ class CarAppConnection(
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            if (released) {
+                runCatching { context.unbindService(this) }
+                return
+            }
             runCatching { binder.linkToDeath({ main.post { onAppDied() } }, 0) }
             val app = ICarApp.Stub.asInterface(binder)
             carApp = app
@@ -265,7 +274,9 @@ class CarAppConnection(
     }
 
     private fun handshake(app: ICarApp) {
+        if (released) return
         call("getAppInfo", onSuccess = { result ->
+            if (released) return@call
             val appInfo = result as? AppInfo
             val hostMax = CarAppApiLevels.getLatest()
             val appLatest = appInfo?.latestCarAppApiLevel ?: CarAppApiLevels.LEVEL_1
@@ -283,6 +294,7 @@ class CarAppConnection(
     }
 
     private fun create(app: ICarApp) {
+        if (released) return
         val intent = pendingIntent ?: Intent(CarAppInfo.SERVICE_ACTION).setComponent(info.service)
         pendingIntent = null
         call("onAppCreate", onSuccess = {
@@ -305,6 +317,7 @@ class CarAppConnection(
     }
 
     private fun fetchTemplate() {
+        if (released) return
         val m = appManager ?: return
         val seq = ++fetchSeq
         call("getTemplate", onSuccess = { w ->
@@ -331,6 +344,7 @@ class CarAppConnection(
             new[0].templateClass == old[0].templateClass
 
     private fun applyVisibility() {
+        if (released) return
         val app = carApp ?: return
         if (visible && !started) {
             started = true
@@ -355,7 +369,7 @@ class CarAppConnection(
     }
 
     private fun onAppDied() {
-        if (status == Status.IDLE) return
+        if (released || status == Status.IDLE) return
         Log.w(TAG, "${info.packageName} died or unbound")
         // It won't send navigationEnded any more: don't leave its trip on the dashboard and cluster.
         if (navigating) { navigating = false; trip = null; env.navigationEnded(this) }

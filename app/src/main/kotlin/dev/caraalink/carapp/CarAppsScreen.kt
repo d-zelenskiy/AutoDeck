@@ -86,17 +86,26 @@ fun CarAppsScreen(runtime: CarAppsRuntime, onExit: () -> Unit) {
     val context = LocalContext.current
     var apps by remember { mutableStateOf<List<CarAppInfo>?>(null) }
     var selected by remember { mutableStateOf<CarAppInfo?>(null) }
-    var refresh by remember { mutableStateOf(0) }
+    val activeConn = remember { mutableStateOf<CarAppConnection?>(null) }
 
-    LaunchedEffect(refresh) {
+    LaunchedEffect(Unit) {
         apps = withContext(Dispatchers.IO) { CarAppCatalog.query(context, 128) }
     }
     DisposableEffect(runtime) {
-        runtime.onAppFinished = { selected = null }
+        runtime.onAppFinished = { finished -> if (finished === activeConn.value) selected = null }
         onDispose { runtime.onAppFinished = null }
     }
     BackHandler(enabled = true) {
-        if (selected != null) selected = null else onExit()
+        val app = selected
+        val conn = activeConn.value
+        if (app == null) {
+            onExit()
+        } else if (conn != null && conn.status == CarAppConnection.Status.READY) {
+            // Let the app pop its own screen; it calls finishCarApp when the stack is empty.
+            conn.back()
+        } else {
+            selected = null
+        }
     }
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -111,6 +120,7 @@ fun CarAppsScreen(runtime: CarAppsRuntime, onExit: () -> Unit) {
             CarAppHosted(
                 app = app,
                 runtime = runtime,
+                activeConn = activeConn,
                 onBack = { selected = null },
             )
         }
@@ -219,11 +229,20 @@ private fun AppIcon(bitmap: Bitmap?, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun CarAppHosted(app: CarAppInfo, runtime: CarAppsRuntime, onBack: () -> Unit) {
+private fun CarAppHosted(
+    app: CarAppInfo,
+    runtime: CarAppsRuntime,
+    activeConn: androidx.compose.runtime.MutableState<CarAppConnection?>,
+    onBack: () -> Unit,
+) {
     // One connection per opened app; released when the driver leaves it.
     val conn = remember(app.service) { CarAppConnection(runtime.context, app, runtime) }
     DisposableEffect(conn) {
-        onDispose { conn.release() }
+        activeConn.value = conn
+        onDispose {
+            if (activeConn.value === conn) activeConn.value = null
+            conn.release()
+        }
     }
     Column(Modifier.fillMaxSize()) {
         Row(

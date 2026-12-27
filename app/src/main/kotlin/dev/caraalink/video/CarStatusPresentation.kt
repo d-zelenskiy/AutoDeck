@@ -155,10 +155,10 @@ class CarStatusPresentation(
 
     private fun outlineButton(label: Int, onClick: () -> Unit) = TextView(context).apply {
         setText(label)
-        textSize = 20f
+        textSize = 18f
         setTextColor(ACCENT)
         typeface = Typeface.DEFAULT_BOLD
-        setPadding(dp(36), dp(14), dp(36), dp(14))
+        setPadding(dp(24), dp(12), dp(24), dp(12))
         background = GradientDrawable().apply {
             setColor(SURFACE)
             setStroke(dp(2), ACCENT)

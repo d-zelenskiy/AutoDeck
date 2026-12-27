@@ -206,6 +206,7 @@ class MainActivity : ComponentActivity() {
 
     /** On a cold app launch, refresh a stopped or previously-wedged AA head-unit server via Wi‑Fi ADB. */
     private fun checkAaServerOnLaunch() {
+        if (AppSettings.standaloneCarApps(this)) return
         if (UsbAccessoryConnection.isHeadUnitAttached(this)) return
         if (dev.caraalink.connection.ConnectionStateHolder.snapshot.phase.isCarConnected()) return
         val server = dev.caraalink.aa.AndroidAutoServer

@@ -1,0 +1,16 @@
+AutoDeck third-party notices
+============================
+
+Standalone Car Apps host
+------------------------
+The Car App Library host under app/src/main/kotlin/dev/caraalink/carapp/ is adapted from:
+
+  F-Auto — https://github.com/malashhab/F-Auto
+  Copyright (c) F-Auto contributors, licensed under GPL-3.0-or-later
+  Upstream commit analysed: f943312f3a815895f7097ddc4af40af2bbb001a8
+
+  AARE (Android Auto Reimplemented Environment) — https://github.com/prototux/AARE
+  Copyright (c) AARE contributors, licensed under GPL-3.0-or-later
+
+AutoDeck itself is distributed under GPL-3.0. See LICENSE for the full licence text.
+The adapted files remain under GPL-3.0-or-later; modifications are part of this repository.

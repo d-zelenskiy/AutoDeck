@@ -250,6 +250,9 @@ class CarDisplay(
 
     private fun showCurrent() {
         if (handedOff) return
+        // A resize (CONFIG_CAPTURE) should not tear down the standalone Car Apps host: the existing
+        // Presentation stays on the resized virtual display and hosted apps keep their state.
+        if (mode == Mode.CARAPPS && presentation is CarAppsPresentation) return
         val display = carDisplay?.display ?: return
         presentation?.dismiss()
         presentation = try {
@@ -285,9 +288,14 @@ class CarDisplay(
         )
     }
 
-    /** Car hardware Back in Car Apps: true when the host handled it (app or list popped). */
+    /** Car hardware Back in Car Apps; must run on the main thread. True when handled. */
     fun back(): Boolean {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            main.post { back() }
+            return true
+        }
         val p = presentation as? CarAppsPresentation ?: return false
+        if (mode != Mode.CARAPPS) return false
         p.handleBack()
         return true
     }

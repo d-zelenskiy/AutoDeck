@@ -44,19 +44,25 @@ class CarAppsRuntime(
     }
 
     override fun startCarApp(from: CarAppConnection, intent: Intent) {
-        // Alpha: only the documented car dial intent is forwarded; arbitrary activity launches from a
-        // hosted app are not wanted in the background host yet.
-        val dial = intent.action == Intent.ACTION_DIAL || intent.action == Intent.ACTION_CALL
-        if (!dial) {
-            notice(context.getString(dev.caraalink.R.string.carapp_error_start, from.info.label), intent.toString())
+        // Alpha: only a sanitized tel: dial intent is forwarded; hosted apps must not be able to
+        // start arbitrary activities/components from the host identity.
+        val data = intent.data
+        val isDial = (intent.action == Intent.ACTION_DIAL || intent.action == Intent.ACTION_CALL) &&
+            data != null && data.scheme == "tel"
+        if (!isDial) {
+            notice(context.getString(dev.caraalink.R.string.carapp_error_start, from.info.label), "")
             return
         }
+        val safe = Intent(Intent.ACTION_DIAL, data)
         main.post {
-            runCatching {
-                context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }.onFailure {
-                Toast.makeText(context, intent.toString(), Toast.LENGTH_SHORT).show()
-            }
+            runCatching { context.startActivity(safe.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                .onFailure {
+                    Toast.makeText(
+                        context,
+                        context.getString(dev.caraalink.R.string.carapp_error_start, from.info.label),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
         }
     }
 

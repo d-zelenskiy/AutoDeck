@@ -242,14 +242,14 @@ class CarSession(
                 }
                 probe.onGaveUp = { main.post { onAaNotResponding() } }
                 val started = synchronized(releaseLock) {
-                    if (released) false else {
+                    if (released || isStandaloneCarAppsActive()) false else {
                         probe.start()
                         true
                     }
                 }
                 openingAa = false
                 if (!started) {
-                    logger.log("openAndroidAuto: session released while starting -- probe not kept")
+                    logger.log("openAndroidAuto: not starting AA (released or Car Apps active)")
                     return@Thread
                 }
                 main.post { if (!released) showAaSurface() }
@@ -290,7 +290,9 @@ class CarSession(
                 // Gearhead tears down the previous session for ~2s after an exit; don't race it.
                 Thread.sleep(2000)
                 if (released || dev.caraalink.aa.AaSessionProbe.active != null) return@Thread
+                if (isStandaloneCarAppsActive()) return@Thread
                 dev.caraalink.aa.AaSessionProbe.awaitPreviousStop()
+                if (isStandaloneCarAppsActive()) return@Thread
                 logger.log("AA background: starting AA session in background")
                 val probe = dev.caraalink.aa.AaSessionProbe(context)
                 probe.onEstablished = {
@@ -300,12 +302,12 @@ class CarSession(
                 }
                 probe.onGaveUp = { logger.log("AA background: session probe gave up -- will retry when AA is opened") }
                 val started = synchronized(releaseLock) {
-                    if (released) false else {
+                    if (released || isStandaloneCarAppsActive()) false else {
                         probe.start()
                         true
                     }
                 }
-                if (!started) logger.log("AA background: session released while starting -- probe not kept")
+                if (!started) logger.log("AA background: session not started (released or Car Apps active)")
             } finally {
                 openingAaBackground = false
             }
@@ -355,7 +357,7 @@ class CarSession(
                     Thread.sleep(intervalMs)
                     val screen = display.screen
                     val waiting = screen == CarScreen.WAITING || screen == CarScreen.NOT_RESPONDING
-                    if (display.mode != CarDisplay.Mode.STATUS || !waiting) return@Thread
+                    if (display.mode != CarDisplay.Mode.STATUS || !waiting || isStandaloneCarAppsActive()) return@Thread
                     if (AndroidAutoServer.shouldAutoOpen(screen, AndroidAutoServer.isRunning())) {
                         main.post {
                             if (!released && display.mode == CarDisplay.Mode.STATUS &&
@@ -680,7 +682,9 @@ class CarSession(
         }
         if (display.mode == CarDisplay.Mode.CARAPPS) {
             when (key) {
-                MirrorControlChannel.KEY_BACK -> if (!display.back()) stopCarApps(openAa = false)
+                MirrorControlChannel.KEY_BACK -> main.post {
+                    if (display.mode == CarDisplay.Mode.CARAPPS && !display.back()) stopCarApps(openAa = false)
+                }
                 MirrorControlChannel.KEY_HOME -> stopCarApps(openAa = false)
             }
             return
@@ -694,6 +698,7 @@ class CarSession(
     private fun askForMirror() {
         if (released) return
         logger.log("mirror: driver asked for the phone screen")
+        ConnectionStateHolder.update { it.copy(carApps = false) }
         display.showStatus(CarScreen.MIRROR_ASK)
         dev.caraalink.mirror.MirrorConsentActivity.request(context, fromBackground = true)
     }
@@ -720,7 +725,7 @@ class CarSession(
             val wasMirroring = display.mode == CarDisplay.Mode.MIRROR
             if (!wasMirroring && display.screen != CarScreen.MIRROR_ASK) return@post
             logger.log("mirror: stopped (openAa=$openAa)")
-            ConnectionStateHolder.update { it.copy(mirroring = false) }
+            ConnectionStateHolder.update { it.copy(mirroring = false, carApps = false) }
             if (openAa) openAndroidAuto() else display.showStatus(CarScreen.CLOSED)
         }
     }
@@ -754,6 +759,7 @@ class CarSession(
     fun startDesktop() {
         main.post {
             if (released) return@post
+            ConnectionStateHolder.update { it.copy(carApps = false) }
             val status = dev.caraalink.desktop.Desktop.status(context)
             logger.log("car apps: asked, Wi‑Fi ADB $status")
             if (status != dev.caraalink.desktop.Desktop.Status.READY) {
@@ -783,8 +789,9 @@ class CarSession(
                         logger.log("car apps: display $id${if (fresh) " (new)" else " (back)"}")
                         ConnectionStateHolder.update { it.copy(desktop = true, mirroring = false, carApps = false) }
                         AppSettings.setUsedCarApps(context)
-                        // AutoDeck always keeps an emulated AA session in the background.
-                        startAndroidAutoBackground()
+                        // Keep the emulated AA session in the background unless the user opted into
+                        // standalone Car Apps mode.
+                        if (!AppSettings.standaloneCarApps(context)) startAndroidAutoBackground()
                         if (fresh) {
                             Thread({
                                 val keyboard = AppSettings.carKeyboard(context)
@@ -826,6 +833,10 @@ class CarSession(
 
     // --- standalone Car Apps host (alpha, no Android Auto) ---
 
+    /** True while the standalone host is on screen (or requested): background AA must stay off. */
+    private fun isStandaloneCarAppsActive(): Boolean =
+        ConnectionStateHolder.snapshot.carApps || display.mode == CarDisplay.Mode.CARAPPS
+
     /** The car's "Car Apps" button or the standalone startup setting: host Car App Library apps ourselves. */
     fun startCarApps() {
         main.post {
@@ -849,9 +860,9 @@ class CarSession(
         main.post {
             if (released) return@post
             val active = display.mode == CarDisplay.Mode.CARAPPS
+            ConnectionStateHolder.update { it.copy(carApps = false) }
             if (!active) return@post
             logger.log("car apps host: stopped (openAa=$openAa)")
-            ConnectionStateHolder.update { it.copy(carApps = false) }
             if (openAa) openAndroidAuto() else display.showStatus(CarScreen.CLOSED)
         }
     }
