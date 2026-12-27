@@ -18,6 +18,40 @@ class UpdateCheckerTest {
         assertNull(UpdateChecker.versionKey("nightly"))
     }
 
+    @Test fun comparesSemanticVersions() {
+        assertTrue(UpdateChecker.isNewer("0.1.3", "0.1.2"))
+        assertFalse(UpdateChecker.isNewer("0.1.2", "0.1.2"))
+        assertFalse(UpdateChecker.isNewer("0.1.1", "0.1.2"))
+        assertTrue(UpdateChecker.isNewer("0.2.0", "0.1.9"))
+        assertTrue(UpdateChecker.isNewer("v0.1.10", "0.1.9"))
+    }
+
+    @Test fun parsesAtomFeedAndBuildsApkUrl() {
+        val xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry>
+                <id>tag:github.com,2008:Repository/1/v0.1.3</id>
+                <link rel="alternate" type="text/html" href="https://github.com/d-zelenskiy/AutoDeck/releases/tag/v0.1.3"/>
+                <title>AutoDeck 0.1.3</title>
+                <content type="html">&lt;p&gt;Fix &amp;amp; updates&lt;br&gt;Line two&lt;/p&gt;</content>
+              </entry>
+              <entry>
+                <link rel="alternate" type="text/html" href="https://github.com/d-zelenskiy/AutoDeck/releases/tag/v0.1.2"/>
+                <title>AutoDeck 0.1.2</title>
+              </entry>
+            </feed>
+        """.trimIndent()
+        val release = UpdateChecker.parseFeed(xml)
+        assertNotNull(release)
+        assertEquals("v0.1.3", release!!.tag)
+        assertEquals("0.1.3", release.version)
+        assertEquals("Fix & updates", release.notes.lines().first())
+        assertEquals("https://github.com/d-zelenskiy/AutoDeck/releases/download/v0.1.3/AutoDeck.apk", release.apkUrl)
+        assertEquals("https://github.com/d-zelenskiy/AutoDeck/releases/tag/v0.1.3", release.pageUrl)
+        assertTrue(UpdateChecker.isNewer(release.version, "0.1.2"))
+    }
+
     @Test fun parsesReleaseAndPicksApkAsset() {
         val json = """
             {

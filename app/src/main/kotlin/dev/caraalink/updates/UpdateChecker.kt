@@ -18,6 +18,11 @@ object UpdateChecker {
     const val REPO = "d-zelenskiy/AutoDeck"
     const val API_URL = "https://api.github.com/repos/$REPO/releases/latest"
     const val RELEASES_URL = "https://github.com/$REPO/releases/latest"
+    /**
+     * Public Atom feed: unlike api.github.com it has no anonymous 60 req/hour/IP limit,
+     * so update checks never fail with 403 when the shared IP is rate-limited.
+     */
+    const val FEED_URL = "https://github.com/$REPO/releases.atom"
 
     data class Release(
         val tag: String,
@@ -30,7 +35,7 @@ object UpdateChecker {
     sealed class Result {
         data class Available(val release: Release) : Result()
         data class UpToDate(val release: Release?) : Result()
-        data class Failed(val message: String) : Result()
+        data class Failed(val message: String, val rateLimited: Boolean = false) : Result()
     }
 
     /** `27.12.26` or `v27.12.26` -> 261227, so newer dates compare higher. */
@@ -43,10 +48,99 @@ object UpdateChecker {
         return year * 10000 + month * 100 + day
     }
 
+    private fun semverParts(version: String): List<Int>? {
+        val cleaned = version.trim().removePrefix("v").removePrefix("V").substringBefore('-').substringBefore('+')
+        if (cleaned.isEmpty()) return null
+        return cleaned.split('.').map { it.toIntOrNull() ?: return null }
+    }
+
+    private fun compareParts(a: List<Int>, b: List<Int>): Int {
+        for (i in 0 until maxOf(a.size, b.size)) {
+            val x = a.getOrElse(i) { 0 }
+            val y = b.getOrElse(i) { 0 }
+            if (x != y) return x.compareTo(y)
+        }
+        return 0
+    }
+
     fun isNewer(latest: String, current: String): Boolean {
         val a = versionKey(latest)
         val b = versionKey(current)
-        return if (a != null && b != null) a > b else latest.trim() != current.trim()
+        if (a != null && b != null) return a > b
+        val pa = semverParts(latest)
+        val pb = semverParts(current)
+        if (pa != null && pb != null) return compareParts(pa, pb) > 0
+        return latest.trim() != current.trim()
+    }
+
+    private fun unescapeXml(text: String): String = buildString(text.length) {
+        var i = 0
+        while (i < text.length) {
+            val ch = text[i]
+            if (ch != '&') {
+                append(ch)
+                i++
+                continue
+            }
+            val end = text.indexOf(';', i + 1)
+            if (end < 0 || end - i > 10) {
+                append(ch)
+                i++
+                continue
+            }
+            val entity = text.substring(i + 1, end)
+            val decoded = when {
+                entity == "lt" -> '<'
+                entity == "gt" -> '>'
+                entity == "amp" -> '&'
+                entity == "quot" -> '"'
+                entity == "apos" -> '\''
+                entity.startsWith("#x") || entity.startsWith("#X") ->
+                    entity.substring(2).toIntOrNull(16)?.let { codePointToString(it) }
+                entity.startsWith("#") ->
+                    entity.substring(1).toIntOrNull()?.let { codePointToString(it) }
+                else -> null
+            }
+            if (decoded != null) {
+                append(decoded)
+                i = end + 1
+            } else {
+                append(ch)
+                i++
+            }
+        }
+    }
+
+    private fun codePointToString(codePoint: Int): String? =
+        runCatching { String(Character.toChars(codePoint)) }.getOrNull()
+
+    private fun stripHtml(html: String): String = html
+        .replace(Regex("(?i)<br\\s*/?>"), "\n")
+        .replace(Regex("(?i)</p>"), "\n")
+        .replace(Regex("<[^>]+>"), " ")
+        .replace(Regex("[ \\t]+"), " ")
+        .replace(Regex("\\n\\s*\\n+"), "\n")
+        .trim()
+
+    /** Parses the first (newest) entry of GitHub's public releases Atom feed. */
+    fun parseFeed(xml: String): Release? {
+        val entry = Regex("""<entry>(.*?)</entry>""", RegexOption.DOT_MATCHES_ALL)
+            .find(xml)?.groupValues?.get(1) ?: return null
+        val links = Regex("""<link[^>]*href="([^"]+)"[^>]*/?>""", RegexOption.DOT_MATCHES_ALL)
+            .findAll(entry).map { it.groupValues[1] }.toList()
+        val pageUrl = links.firstOrNull { it.contains("/releases/tag/") } ?: return null
+        val tag = pageUrl.substringAfterLast("/releases/tag/").trim().trim('/')
+        if (tag.isEmpty()) return null
+        val title = unescapeXml(
+            Regex("""<title>(.*?)</title>""", RegexOption.DOT_MATCHES_ALL)
+                .find(entry)?.groupValues?.get(1)?.trim().orEmpty(),
+        )
+        val content = Regex("""<content[^>]*>(.*?)</content>""", RegexOption.DOT_MATCHES_ALL)
+            .find(entry)?.groupValues?.get(1).orEmpty()
+        val notes = stripHtml(unescapeXml(unescapeXml(content))).ifBlank { title }
+        val version = tag.removePrefix("v").removePrefix("V").trim()
+        val apkUrl = "https://github.com/$REPO/releases/download/$tag/AutoDeck.apk"
+        return Release(tag, version, notes, apkUrl, pageUrl)
     }
 
     fun parseRelease(json: String): Release? {
@@ -74,20 +168,20 @@ object UpdateChecker {
 
     suspend fun check(current: String = BuildConfig.VERSION_NAME): Result = withContext(Dispatchers.IO) {
         try {
-            val connection = (URL(API_URL).openConnection() as HttpURLConnection).apply {
+            val connection = (URL(FEED_URL).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 10_000
                 readTimeout = 15_000
-                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("Accept", "application/atom+xml, application/xml;q=0.9, */*;q=0.8")
                 setRequestProperty("User-Agent", "AutoDeck/${BuildConfig.VERSION_NAME}")
             }
             try {
                 val code = connection.responseCode
                 if (code !in 200..299) {
-                    return@withContext Result.Failed("HTTP $code")
+                    return@withContext Result.Failed("HTTP $code", rateLimited = code == 403 || code == 429)
                 }
                 val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                val release = parseRelease(body) ?: return@withContext Result.Failed("bad release data")
+                val release = parseFeed(body) ?: return@withContext Result.Failed("bad release data")
                 if (isNewer(release.version, current)) Result.Available(release) else Result.UpToDate(release)
             } finally {
                 connection.disconnect()

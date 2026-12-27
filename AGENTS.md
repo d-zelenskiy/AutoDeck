@@ -9,7 +9,7 @@ AutoDeck is a standalone Android app derived from AutoBridge. It runs on the **p
 3. Falls back to normal Android Auto when Wi‑Fi ADB / car-apps setup is not ready.
 
 Application ID: `dev.dzelenskiy.autodeck` (namespace remains `dev.caraalink` for now).
-Current version defaults: `versionName = 0.1.2`, `versionCode = 3` (single source: `appVersionName`/`appVersionCode` in `gradle.properties`).
+Current version defaults: `versionName = 0.1.3`, `versionCode = 4` (single source: `appVersionName`/`appVersionCode` in `gradle.properties`).
 
 ## Screen-off requirement
 

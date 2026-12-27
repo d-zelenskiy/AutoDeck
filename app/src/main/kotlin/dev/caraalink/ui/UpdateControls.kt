@@ -50,7 +50,7 @@ fun UpdateRow() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var checking by remember { mutableStateOf(false) }
-    var failedMessage by remember { mutableStateOf<String?>(null) }
+    var failure by remember { mutableStateOf<UpdateChecker.Result.Failed?>(null) }
     var available by remember { mutableStateOf<UpdateChecker.Release?>(null) }
     ListItem(
         headlineContent = { Text(stringResource(R.string.settings_update), style = MaterialTheme.typography.bodyLarge) },
@@ -71,7 +71,7 @@ fun UpdateRow() {
                     is UpdateChecker.Result.Available -> available = result.release
                     is UpdateChecker.Result.UpToDate ->
                         Toast.makeText(context, R.string.update_latest, Toast.LENGTH_SHORT).show()
-                    is UpdateChecker.Result.Failed -> failedMessage = result.message
+                    is UpdateChecker.Result.Failed -> failure = result
                 }
                 checking = false
             }
@@ -80,13 +80,18 @@ fun UpdateRow() {
     available?.let { release ->
         UpdateAvailableDialog(release, onDismiss = { available = null })
     }
-    failedMessage?.let { message ->
+    failure?.let { failed ->
         AlertDialog(
-            onDismissRequest = { failedMessage = null },
+            onDismissRequest = { failure = null },
             title = { Text(stringResource(R.string.settings_update)) },
-            text = { Text(stringResource(R.string.update_error, message)) },
+            text = {
+                Text(
+                    if (failed.rateLimited) stringResource(R.string.update_error_rate_limited)
+                    else stringResource(R.string.update_error, failed.message),
+                )
+            },
             confirmButton = {
-                TextButton(onClick = { failedMessage = null }) {
+                TextButton(onClick = { failure = null }) {
                     Text(stringResource(R.string.close), fontWeight = FontWeight.Bold)
                 }
             },

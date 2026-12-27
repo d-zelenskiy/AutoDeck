@@ -214,6 +214,7 @@
     <string name="settings_update_checking">جاري فحص GitHub…</string>
     <string name="update_latest">عندك آخر إصدار</string>
     <string name="update_error">تعذّر فحص التحديثات: %1$s</string>
+    <string name="update_error_rate_limited">GitHub حاليًا يحدّ من فحص التحديثات. جرّب بعد كم دقيقة.</string>
     <string name="update_available_title">تحديث متاح: %1$s</string>
     <string name="update_download">تنزيل وتثبيت</string>
     <string name="update_downloading">جاري تنزيل التحديث…</string>
