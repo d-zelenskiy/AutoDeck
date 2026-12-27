@@ -26,9 +26,9 @@ Use **JDK 21** — Kadb 1.3.0 is compiled with Java 21 class files and JDK 17 fa
 ## Key files
 
 - `app/src/main/kotlin/dev/caraalink/link/CarSession.kt`
-  - `onCaptureConfig`: first car capture starts `startDesktop()` + `startAndroidAutoBackground()` when `Desktop.status == READY`, otherwise `openAndroidAuto()`.
+  - `onCaptureConfig`: first car capture starts `startDesktop()` when `Desktop.status == READY`, otherwise `openAndroidAuto()`; `startDesktop()` onReady then starts `startAndroidAutoBackground()` (sequenced so the helper ADB launch and AA server restart don't run concurrently).`
   - `startAndroidAutoBackground()` starts `AaSessionProbe` without attaching the car display; `openAndroidAuto()` later calls `showAaSurface()` and attaches the video sink to the already-running session.
-  - `startDesktop()` / `stopDesktop()` switch between app launcher and Android Auto.
+  - `startDesktop()` / `stopDesktop()` switch between app launcher and Android Auto. If AA is currently on screen, `startDesktop()` keeps its presentation up until `showDesktop` takes over so the background AA probe is not stopped by an intermediate STATUS mode.
 - `app/src/main/kotlin/dev/caraalink/aa/AaSessionProbe.kt`
   - Android Auto head-unit protocol implementation.
   - Channel-open responses must be sent for every channel before metadata handling.

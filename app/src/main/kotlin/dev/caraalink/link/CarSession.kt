@@ -568,7 +568,6 @@ class CarSession(
             if (dev.caraalink.desktop.Desktop.status(context) == dev.caraalink.desktop.Desktop.Status.READY) {
                 logger.log("AutoDeck: starting app launcher + background Android Auto session")
                 startDesktop()
-                startAndroidAutoBackground()
             } else {
                 openAndroidAuto()
             }
@@ -685,12 +684,17 @@ class CarSession(
                 display.showStatus(CarScreen.DESKTOP_SETUP)
                 return@post
             }
-            display.showStatus(CarScreen.STARTING)
+            // Don't switch the car to STATUS while AA is on screen: dismissing the AA
+            // presentation in STATUS stops its probe. Keep AA visible until showDesktop
+            // takes over, so its session stays alive in the background.
+            val aaOnScreen = display.mode == CarDisplay.Mode.AA
+            if (!aaOnScreen) display.showStatus(CarScreen.STARTING)
             dev.caraalink.desktop.Desktop.connect(context, log = { logger.log("car apps: $it") }) { shell ->
                 if (released) return@connect
                 if (shell == null) {
                     logger.log("car apps: helper didn't start")
-                    display.showStatus(CarScreen.DESKTOP_FAILED)
+                    if (!aaOnScreen) display.showStatus(CarScreen.DESKTOP_FAILED)
+                    else logger.log("car apps: keeping Android Auto on screen after helper failure")
                     return@connect
                 }
                 aaWatchdog.removeCallbacks(aaWatchdogTick)
@@ -703,6 +707,8 @@ class CarSession(
                         logger.log("car apps: display $id${if (fresh) " (new)" else " (back)"}")
                         ConnectionStateHolder.update { it.copy(desktop = true, mirroring = false) }
                         AppSettings.setUsedCarApps(context)
+                        // AutoDeck always keeps an emulated AA session in the background.
+                        startAndroidAutoBackground()
                         // Coming back from Android Auto shows the apps as they were.
                         if (fresh) {
                             Thread({
@@ -720,7 +726,8 @@ class CarSession(
                     },
                     onFailed = { why ->
                         logger.log("car apps: $why")
-                        display.showStatus(CarScreen.DESKTOP_FAILED)
+                        if (aaOnScreen) logger.log("car apps: keeping Android Auto on screen after display failure")
+                        else display.showStatus(CarScreen.DESKTOP_FAILED)
                     },
                     onBack = { runCatching { shell.key(android.view.KeyEvent.KEYCODE_BACK) } },
                     onApps = { showCarLauncher() },
