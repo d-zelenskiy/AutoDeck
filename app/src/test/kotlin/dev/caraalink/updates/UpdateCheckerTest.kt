@@ -77,6 +77,32 @@ class UpdateCheckerTest {
         assertEquals("v0.1.2", release!!.tag)
     }
 
+    @Test fun alphaBuildsSeePrereleaseUpdates() {
+        val xml = """
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry>
+                <link rel="alternate" href="https://github.com/d-zelenskiy/AutoDeck/releases/tag/v0.2.0-alpha.6"/>
+              </entry>
+              <entry>
+                <link rel="alternate" href="https://github.com/d-zelenskiy/AutoDeck/releases/tag/v0.2.0-alpha.7"/>
+              </entry>
+              <entry>
+                <link rel="alternate" href="https://github.com/d-zelenskiy/AutoDeck/releases/tag/v0.1.4"/>
+              </entry>
+            </feed>
+        """.trimIndent()
+        // Stable builds never get pre-releases.
+        assertEquals("v0.1.4", UpdateChecker.parseFeed(xml)?.tag)
+        // Alpha builds see the newest pre-release and download its alpha APK asset.
+        val alpha = UpdateChecker.parseFeed(xml, includePrereleases = true)
+        assertNotNull(alpha)
+        assertEquals("v0.2.0-alpha.7", alpha!!.tag)
+        assertEquals("https://github.com/d-zelenskiy/AutoDeck/releases/download/v0.2.0-alpha.7/AutoDeck-alpha.apk", alpha.apkUrl)
+        assertTrue(UpdateChecker.isNewer(alpha.version, "0.2.0-alpha.6"))
+        assertTrue(UpdateChecker.isPrereleaseBuild("0.2.0-alpha.7"))
+        assertFalse(UpdateChecker.isPrereleaseBuild("0.2.0"))
+    }
+
     @Test fun picksHighestStableVersionFromFeed() {
         val xml = """
             <feed xmlns="http://www.w3.org/2005/Atom">

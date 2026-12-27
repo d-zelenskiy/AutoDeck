@@ -71,7 +71,8 @@ jobs:
       - name: Build release APK
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon -PversionName="$VERSION_NAME" -PversionCode="$VERSION_CODE"
+          ALPHA_VERSION="${VERSION_NAME}-alpha.${{ github.run_number }}"
+          ./gradlew assembleRelease --no-daemon -PversionName="$ALPHA_VERSION" -PversionCode="$VERSION_CODE"
           cp app/build/outputs/apk/release/app-release.apk AutoDeck-alpha.apk
 
       - name: Publish alpha pre-release

@@ -27,6 +27,8 @@ object UpdateChecker {
     private val CONTENT_REGEX = Regex("""<content[^>]*>(.*?)</content>""", RegexOption.DOT_MATCHES_ALL)
     /** Stable tags only: skips pre-releases such as `v0.1.3-alpha.7`. */
     private val STABLE_TAG_REGEX = Regex("""^[vV]?\d+(\.\d+)+$""")
+    /** Alpha/beta pre-release tags (used only when the installed build is itself a pre-release). */
+    private val PRERELEASE_TAG_REGEX = Regex("""^[vV]?\d+(\.\d+)+-(alpha|beta|rc)(\.\d+)?$""")
 
     data class Release(
         val tag: String,
@@ -173,15 +175,25 @@ object UpdateChecker {
         val content = CONTENT_REGEX.find(entry)?.groupValues?.get(1).orEmpty()
         val notes = stripHtml(unescapeXml(unescapeXml(content)))
         val version = tag.removePrefix("v").removePrefix("V").trim()
-        val apkUrl = "https://github.com/$REPO/releases/download/$tag/AutoDeck.apk"
+        val asset = if (PRERELEASE_TAG_REGEX.matches(tag)) "AutoDeck-alpha.apk" else "AutoDeck.apk"
+        val apkUrl = "https://github.com/$REPO/releases/download/$tag/$asset"
         return Release(tag, version, notes, apkUrl, pageUrl)
     }
 
-    /** Latest stable release from GitHub's public Atom feed (pre-releases are ignored). */
-    fun parseFeed(xml: String): Release? {
-        val stable = parseFeedReleases(xml).filter { STABLE_TAG_REGEX.matches(it.tag) }
-        return stable.reduceOrNull { best, r -> if (isNewer(r.version, best.version)) r else best }
+    /**
+     * Latest release from GitHub's public Atom feed. Stable builds only see stable releases;
+     * alpha builds also see alpha pre-releases so testers keep getting updates.
+     */
+    fun parseFeed(xml: String, includePrereleases: Boolean = false): Release? {
+        val eligible = parseFeedReleases(xml).filter {
+            STABLE_TAG_REGEX.matches(it.tag) || (includePrereleases && PRERELEASE_TAG_REGEX.matches(it.tag))
+        }
+        return eligible.reduceOrNull { best, r -> if (isNewer(r.version, best.version)) r else best }
     }
+
+    /** True for an alpha/beta build installed from a pre-release tag (version name carries the suffix). */
+    fun isPrereleaseBuild(version: String = BuildConfig.VERSION_NAME): Boolean =
+        PRERELEASE_TAG_REGEX.matches(version.trim())
 
     suspend fun check(current: String = BuildConfig.VERSION_NAME): Result = withContext(Dispatchers.IO) {
         try {
@@ -203,7 +215,7 @@ object UpdateChecker {
                     return@withContext Result.Failed(reason, "HTTP $code")
                 }
                 val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                val release = parseFeed(body)
+                val release = parseFeed(body, includePrereleases = isPrereleaseBuild(current))
                 if (release == null) {
                     return@withContext if (parseFeedReleases(body).isEmpty()) {
                         Result.Failed(Failure.NO_RELEASE)
