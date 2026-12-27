@@ -2,21 +2,24 @@ package dev.caraalink.carapp
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.lifecycleScope
+import dev.caraalink.carapp.fauto.Settings
+import dev.caraalink.carapp.fauto.host.CarRuntime
+import dev.caraalink.carapp.fauto.media.MediaHub
+import dev.caraalink.carapp.fauto.ui.car.CarScreen
 import dev.caraalink.ui.applyImmersiveFullscreen
 
 /**
- * On-phone Car Apps preview: the standalone host without a car, Android Auto or gearhead.
- * Lets the driver check the UI and hosted Car App Library apps directly on the phone.
+ * On-phone standalone car shell preview: the whole F-Auto-style launcher, media, notifications
+ * and Car App Library host without a car, Android Auto or gearhead.
  */
 class CarAppsPreviewActivity : ComponentActivity() {
+    private lateinit var runtime: CarRuntime
+
     override fun attachBaseContext(newBase: android.content.Context) {
         super.attachBaseContext(dev.caraalink.settings.AppLocale.wrap(newBase))
     }
@@ -24,26 +27,32 @@ class CarAppsPreviewActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         applyImmersiveFullscreen(window)
-        val cfg = resources.configuration
-        setContent {
-            val runtime = remember {
-                CarAppsRuntime(
-                    context = applicationContext,
-                    screenWidthDp = cfg.screenWidthDp,
-                    screenHeightDp = cfg.screenHeightDp,
-                    densityDpi = cfg.densityDpi,
-                    night = (cfg.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
-                        android.content.res.Configuration.UI_MODE_NIGHT_YES,
-                )
+        runtime = CarRuntime(
+            context = this,
+            scope = lifecycleScope,
+            settings = Settings(this),
+            media = MediaHub(this, lifecycleScope),
+            ownsMedia = true,
+            primary = false,
+            phoneScreenAllowed = false,
+        )
+        val dm = resources.displayMetrics
+        runtime.screenWidthDp = (dm.widthPixels / dm.density).toInt()
+        runtime.screenHeightDp = (dm.heightPixels / dm.density).toInt()
+        runtime.densityDpi = dm.densityDpi
+        runtime.carNightMode((resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES)
+        runtime.exitToCar = { finish() }
+        runtime.start()
+        setContent { runtime.Root(Modifier.fillMaxSize()) }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (runtime.ui.screen == CarScreen.Dashboard && runtime.ui.assistantAppId == null) finish() else runtime.back()
             }
-            DisposableEffect(runtime) {
-                onDispose { runtime.releaseAll() }
-            }
-            CarAppsTheme {
-                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                    CarAppsScreen(runtime, onExit = { finish() })
-                }
-            }
-        }
+        })
+    }
+
+    override fun onDestroy() {
+        runCatching { runtime.stop() }
+        super.onDestroy()
     }
 }

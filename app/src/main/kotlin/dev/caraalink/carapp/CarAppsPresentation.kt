@@ -7,6 +7,8 @@ import android.view.Display
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.setViewTreeOnBackPressedDispatcherOwner
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.Lifecycle
@@ -20,6 +22,14 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import dev.caraalink.carapp.fauto.Settings
+import dev.caraalink.carapp.fauto.host.CarRuntime
+import dev.caraalink.carapp.fauto.media.MediaHub
+import dev.caraalink.carapp.fauto.ui.car.CarScreen
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 
 /**
  * Car screen in standalone Car Apps mode. A Presentation is not an Activity, so Compose gets
@@ -42,7 +52,8 @@ class CarAppsPresentation(
     override val viewModelStore: ViewModelStore get() = store
     override val onBackPressedDispatcher: OnBackPressedDispatcher get() = backDispatcher
 
-    private var runtime: CarAppsRuntime? = null
+    private var runtime: CarRuntime? = null
+    private var scope: CoroutineScope? = null
     private var composeView: ComposeView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -51,14 +62,24 @@ class CarAppsPresentation(
         savedStateController.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
         val cfg = resources.configuration
-        val rt = CarAppsRuntime(
-            context = context,
-            screenWidthDp = cfg.screenWidthDp,
-            screenHeightDp = cfg.screenHeightDp,
-            densityDpi = cfg.densityDpi,
-            night = (cfg.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
-                android.content.res.Configuration.UI_MODE_NIGHT_YES,
+        val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        scope = appScope
+        val media = MediaHub(context, appScope)
+        val settings = Settings(context)
+        val rt = CarRuntime(
+            context = context.applicationContext,
+            scope = appScope,
+            settings = settings,
+            media = media,
+            ownsMedia = true,
+            primary = true,
+            phoneScreenAllowed = false,
         )
+        rt.screenWidthDp = cfg.screenWidthDp
+        rt.screenHeightDp = cfg.screenHeightDp
+        rt.densityDpi = cfg.densityDpi
+        rt.carNightMode((cfg.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES)
+        rt.start()
         runtime = rt
         val view = ComposeView(context).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
@@ -66,11 +87,7 @@ class CarAppsPresentation(
             setViewTreeViewModelStoreOwner(this@CarAppsPresentation)
             setViewTreeSavedStateRegistryOwner(this@CarAppsPresentation)
             setViewTreeOnBackPressedDispatcherOwner(this@CarAppsPresentation)
-            setContent {
-                CarAppsTheme {
-                    CarAppsScreen(rt, onExit)
-                }
-            }
+            setContent { rt.Root(Modifier.fillMaxSize()) }
         }
         composeView = view
         setContentView(view)
@@ -99,18 +116,29 @@ class CarAppsPresentation(
     override fun dismiss() {
         runCatching { composeView?.disposeComposition() }
         composeView = null
-        runtime?.releaseAll()
+        runCatching { runtime?.stop() }
         runtime = null
+        scope?.cancel()
+        scope = null
         runCatching { lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY) }
         runCatching { store.clear() }
         super.dismiss()
     }
 
-    /** Car's hardware Back key: pops the hosted app/list, or exits via [onExit]. */
+    /** Car's hardware Back key: pops the hosted app/screen, or exits via [onExit] from home. */
     fun handleBack() {
-        backDispatcher.onBackPressed()
+        val rt = runtime ?: return
+        if (rt.ui.screen == CarScreen.Dashboard && rt.ui.assistantAppId == null) {
+            onExit()
+            return
+        }
+        rt.back()
     }
 
     /** Car's hardware HOME key: returns to the Car Apps home screen. */
-    fun handleHome(): Boolean = runtime?.onHomeKey?.invoke() ?: false
+    fun handleHome(): Boolean {
+        val rt = runtime ?: return false
+        rt.actions.goHome()
+        return true
+    }
 }

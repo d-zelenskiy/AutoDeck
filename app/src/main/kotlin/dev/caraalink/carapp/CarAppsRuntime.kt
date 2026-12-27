@@ -17,14 +17,14 @@ import androidx.car.app.navigation.model.Trip
  * dependency on the Android Auto session: the car display is ours and hosted apps draw into it.
  */
 class CarAppsRuntime(
-    val context: Context,
+    override val context: Context,
     override val screenWidthDp: Int,
     override val screenHeightDp: Int,
     override val densityDpi: Int,
     override val driving: Boolean = false,
     override val night: Boolean = false,
-) : HostEnvironment {
-    val icons = IconLoader(context, this)
+) : HostEnvironment, CarAppUiHost {
+    override val icons = IconLoader(context, this)
     private val main = Handler(Looper.getMainLooper())
     /** Every started app stays bound while Car Apps is on screen, so switching back is instant. */
     private val connections = LinkedHashMap<String, CarAppConnection>()
@@ -106,12 +106,12 @@ class CarAppsRuntime(
         return connections.getOrPut(key) { CarAppConnection(context, app, this) }
     }
 
-    fun acquireVisible(conn: CarAppConnection) {
+    override fun acquireVisible(conn: CarAppConnection) {
         if (conn !in visible) visible.add(conn)
         conn.setVisible(true)
     }
 
-    fun releaseVisible(conn: CarAppConnection) {
+    override fun releaseVisible(conn: CarAppConnection) {
         conn.setVisible(false)
         visible.remove(conn)
         // Keep the connection bound for instant switching; only releaseAll() tears it down.
@@ -120,7 +120,7 @@ class CarAppsRuntime(
     /** Pushes fresh sensor values to subscribed apps (no-op until location updates are wired). */
     fun carSensorsChanged() = main.post { connections.values.toList().forEach { it.carSensorsChanged() } }
 
-    fun notice(title: String, text: String) {
+    override fun notice(title: String, text: String) {
         main.post { Toast.makeText(context, "$title: $text", Toast.LENGTH_SHORT).show() }
     }
 

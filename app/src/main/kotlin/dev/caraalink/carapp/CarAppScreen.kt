@@ -52,12 +52,25 @@ import dev.caraalink.R
 import dev.caraalink.carapp.templates.RenderTemplate
 import dev.caraalink.carapp.templates.TemplateHost
 
+/** What the template renderer needs from the car shell that hosts a car app. */
+interface CarAppUiHost {
+    val context: android.content.Context
+    val driving: Boolean
+    val night: Boolean
+    val densityDpi: Int
+    val icons: IconLoader
+    fun acquireVisible(conn: CarAppConnection)
+    fun releaseVisible(conn: CarAppConnection)
+    fun contentLimit(type: Int): Int
+    fun notice(title: String, text: String)
+}
+
 /**
  * One hosted car app on the car screen: its current template, its alerts, and loading/error
  * states. [compact] is the dashboard card version (a navigation app's map and next turn).
  */
 @Composable
-fun CarAppScreen(conn: CarAppConnection, runtime: CarAppsRuntime, modifier: Modifier = Modifier, compact: Boolean = false) {
+fun CarAppScreen(conn: CarAppConnection, runtime: CarAppUiHost, modifier: Modifier = Modifier, compact: Boolean = false) {
     DisposableEffect(conn) {
         runtime.acquireVisible(conn)
         onDispose { runtime.releaseVisible(conn) }
@@ -157,7 +170,7 @@ private fun AlertCard(alert: Alert, conn: CarAppConnection, host: TemplateHost, 
  * on the cluster (the app draws the map and its own turn hints on it).
  */
 @Composable
-fun CarAppClusterScreen(conn: CarAppConnection, runtime: CarAppsRuntime, modifier: Modifier = Modifier) {
+fun CarAppClusterScreen(conn: CarAppConnection, runtime: CarAppUiHost, modifier: Modifier = Modifier) {
     DisposableEffect(conn) {
         runtime.acquireVisible(conn)
         onDispose { runtime.releaseVisible(conn) }
@@ -167,7 +180,7 @@ fun CarAppClusterScreen(conn: CarAppConnection, runtime: CarAppsRuntime, modifie
 }
 
 /** Bridges the renderer to one app connection. */
-private class ConnectionTemplateHost(val conn: CarAppConnection, val runtime: CarAppsRuntime) : TemplateHost {
+private class ConnectionTemplateHost(val conn: CarAppConnection, val runtime: CarAppUiHost) : TemplateHost {
     override val driving: Boolean get() = runtime.driving
     override val night: Boolean get() = runtime.night
     override val appLabel: String get() = conn.info.label

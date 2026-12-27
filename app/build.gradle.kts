@@ -128,6 +128,11 @@ dependencies {
         exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-common")
     }
     implementation("androidx.compose.material:material-icons-extended")
+    // Media apps (MediaBrowserService / Media3 MediaLibraryService) in the standalone car shell.
+    implementation("androidx.media3:media3-session:1.4.1") {
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-common")
+    }
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")
