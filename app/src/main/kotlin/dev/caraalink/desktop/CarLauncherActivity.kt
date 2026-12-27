@@ -251,7 +251,9 @@ class CarLauncherActivity : ComponentActivity() {
                 delay(2_000)
             }
         }
-        val shownApps = picked.mapNotNull { c -> allApps.firstOrNull { it.component == c } }
+        // AutoDeck: if no favourites are picked, show every launchable app so the car
+        // launcher works out of the box; picked apps still control order/filtering.
+        val shownApps = if (picked.isEmpty()) allApps else picked.mapNotNull { c -> allApps.firstOrNull { it.component == c } }
 
         val now by produceState(System.currentTimeMillis()) {
             while (true) {

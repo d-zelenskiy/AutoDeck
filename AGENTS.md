@@ -2,7 +2,7 @@
 
 ## Project
 
-AutoDeck is a standalone Android app derived from AutoBridge. It runs on the **phone**, connects to the Geely/Belgee head unit through CarbitLink / EasyConnection / QDLink — **USB cable is the primary/target connection** (wireless code is inherited but not required), and:
+AutoDeck is a standalone Android app derived from AutoBridge. It runs on the **phone**, connects to the Geely/Belgee head unit through CarbitLink / EasyConnection / QDLink — **USB cable only for now** — wireless connection UI is hidden/disabled (inherited wireless code remains dormant), and:
 
 1. Emulates an Android Auto head-unit session against the phone's own Android Auto head-unit server (`127.0.0.1:5277`).
 2. Shows an app launcher on the car display and launches arbitrary phone apps fullscreen through the Wi‑Fi ADB helper.
@@ -10,6 +10,10 @@ AutoDeck is a standalone Android app derived from AutoBridge. It runs on the **p
 
 Application ID: `dev.dzelenskiy.autodeck` (namespace remains `dev.caraalink` for now).
 Current version defaults: `versionName = 0.1.0`, `versionCode = 1`.
+
+## Screen-off requirement
+
+AutoDeck must keep working while the phone screen is off/locked: the USB session, background `AaSessionProbe` and app launcher live in `UsbLinkForegroundService` (foreground service + `PARTIAL_WAKE_LOCK`). Do not make production AA/launcher paths depend on a visible phone Activity. The known exception is restarting the AA server through Wi-Fi ADB UI automation, which needs an unlocked phone; MediaProjection mirroring also needs an unlocked phone to grant capture.
 
 ## Build / test
 

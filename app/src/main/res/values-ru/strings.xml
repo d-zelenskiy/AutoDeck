@@ -15,7 +15,7 @@
     <string name="notif_not_responding_text">Нажмите здесь, затем ⋮ → «Остановить сервер головного устройства», потом «Запустить сервер головного устройства».</string>
     <string name="notif_open_aa">Открыть Android Auto</string>
     <string name="home_ready_title">Готово к поездке</string>
-    <string name="home_ready_body">Подключите телефон к автомобилю по кабелю или по Wi-Fi.</string>
+    <string name="home_ready_body">Подключите телефон к автомобилю по USB-кабелю.</string>
     <string name="home_connect_wireless">Подключиться без кабеля</string>
     <string name="home_searching_body">Поиск автомобиля… Не выключайте экран автомобиля.</string>
     <string name="home_use_another_car">Выбрать другой автомобиль</string>
@@ -58,7 +58,7 @@
     <string name="setup_server_title">Запустите сервер Android Auto</string>
     <string name="setup_server_body">Нажмите ⋮, затем «Запустить сервер головного устройства».</string>
     <string name="setup_car_title">Подключитесь к автомобилю</string>
-    <string name="setup_car_body">Подключите кабель, затем выберите AutoDeck и «Всегда». Или подключитесь без кабеля.</string>
+    <string name="setup_car_body">Подключите телефон к автомобилю по USB-кабелю, затем выберите AutoDeck и «Всегда».</string>
     <string name="nearby_title">Автомобили рядом</string>
     <string name="nearby_looking">Поиск автомобиля…</string>
     <string name="nearby_tap">Нажмите для подключения</string>

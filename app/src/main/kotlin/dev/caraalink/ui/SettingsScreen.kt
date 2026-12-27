@@ -79,7 +79,6 @@ fun SubScreen(title: String, onBack: () -> Unit, content: @Composable ColumnScop
 fun SettingsScreen(onBack: () -> Unit, onHelp: () -> Unit, onAbout: () -> Unit, onDiagnostics: () -> Unit) {
     val context = LocalContext.current
     SubScreen(stringResource(R.string.settings), onBack) {
-        WirelessCarRow()
         DashGroup {
             DesktopRow()
             SettingsRow(painterResource(R.drawable.ic_apps), stringResource(R.string.car_apps_title)) {

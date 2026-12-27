@@ -18,7 +18,7 @@
     <string name="notif_not_responding_text">Tap, then ⋮ → Stop head unit server, then Start head unit server.</string>
     <string name="notif_open_aa">Open Android Auto</string>
     <string name="home_ready_title">Ready to drive</string>
-    <string name="home_ready_body">Plug into the car, or go wireless.</string>
+    <string name="home_ready_body">Plug the phone into the car with a USB cable.</string>
     <string name="home_connect_wireless">Connect without a cable</string>
     <string name="home_searching_body">Looking for your car… Keep the car screen on.</string>
     <string name="home_use_another_car">Use another car</string>
@@ -61,7 +61,7 @@
     <string name="setup_server_title">Start Android Auto\'s server</string>
     <string name="setup_server_body">Tap ⋮, then Start head unit server.</string>
     <string name="setup_car_title">Connect to your car</string>
-    <string name="setup_car_body">Plug in, then choose AutoDeck and Always. Or connect without a cable.</string>
+    <string name="setup_car_body">Plug the phone into the car with a USB cable, then choose AutoDeck and Always.</string>
     <string name="nearby_title">Nearby cars</string>
     <string name="nearby_looking">Looking for your car…</string>
     <string name="nearby_tap">Tap to connect</string>

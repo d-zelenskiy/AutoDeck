@@ -108,16 +108,6 @@
             android:title="Автопереподключение"
             android:summary="Переподключаться автоматически при обрыве USB-соединения"
             android:defaultValue="true" />
-        <SwitchPreferenceCompat
-            android:key="auto_connect_wireless"
-            android:title="Подключаться автоматически при открытии приложения"
-            android:summary="Искать запомненный беспроводной автомобиль сразу при открытии AutoDeck"
-            android:defaultValue="true" />
-        <SwitchPreferenceCompat
-            android:key="auto_switch_wireless"
-            android:title="Переключаться на Wi‑Fi после отключения кабеля"
-            android:summary="После отсоединения USB подождать 3 секунды и подключиться к запомненному беспроводному автомобилю, если он рядом"
-            android:defaultValue="false" />
         <ListPreference
             android:key="usb_role_override"
             android:title="Переопределение USB-роли (отладка)"
