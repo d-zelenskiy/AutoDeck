@@ -26,9 +26,13 @@ class CarAppsRuntime(
 ) : HostEnvironment {
     val icons = IconLoader(context, this)
     private val main = Handler(Looper.getMainLooper())
-    private val connections = mutableListOf<CarAppConnection>()
+    /** Every started app stays bound while Car Apps is on screen, so switching back is instant. */
+    private val connections = LinkedHashMap<String, CarAppConnection>()
+    private val visible = mutableListOf<CarAppConnection>()
     /** Called when a hosted app calls finishCarApp(). */
     var onAppFinished: ((CarAppConnection) -> Unit)? = null
+    /** Car HOME key: set by the Compose shell. */
+    var onHomeKey: (() -> Boolean)? = null
 
     override fun contentLimit(type: Int): Int = when (type) {
         ConstraintManager.CONTENT_LIMIT_TYPE_LIST -> if (driving) 6 else 100
@@ -96,27 +100,35 @@ class CarAppsRuntime(
 
     override val carHeading: Float? = null
 
+    /** Returns the persistent connection for [app], creating it on first open. */
+    fun connectionFor(app: CarAppInfo): CarAppConnection {
+        val key = app.service.flattenToString()
+        return connections.getOrPut(key) { CarAppConnection(context, app, this) }
+    }
+
     fun acquireVisible(conn: CarAppConnection) {
-        if (conn !in connections) connections.add(conn)
+        if (conn !in visible) visible.add(conn)
         conn.setVisible(true)
     }
 
     fun releaseVisible(conn: CarAppConnection) {
         conn.setVisible(false)
-        connections.remove(conn)
+        visible.remove(conn)
+        // Keep the connection bound for instant switching; only releaseAll() tears it down.
     }
 
     /** Pushes fresh sensor values to subscribed apps (no-op until location updates are wired). */
-    fun carSensorsChanged() = main.post { connections.toList().forEach { it.carSensorsChanged() } }
+    fun carSensorsChanged() = main.post { connections.values.toList().forEach { it.carSensorsChanged() } }
 
     fun notice(title: String, text: String) {
         main.post { Toast.makeText(context, "$title: $text", Toast.LENGTH_SHORT).show() }
     }
 
-    /** Releases every hosted app (called when the Presentation goes away). */
+    /** Releases every hosted app (called when the Presentation/Activity goes away). */
     fun releaseAll() {
-        val copy = connections.toList()
+        val copy = connections.values.toList()
         connections.clear()
+        visible.clear()
         copy.forEach { runCatching { it.release() } }
     }
 }

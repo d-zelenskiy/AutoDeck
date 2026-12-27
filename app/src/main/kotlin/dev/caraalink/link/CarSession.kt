@@ -685,7 +685,9 @@ class CarSession(
                 MirrorControlChannel.KEY_BACK -> main.post {
                     if (display.mode == CarDisplay.Mode.CARAPPS && !display.back()) stopCarApps(openAa = false)
                 }
-                MirrorControlChannel.KEY_HOME -> stopCarApps(openAa = false)
+                MirrorControlChannel.KEY_HOME -> main.post {
+                    if (display.mode == CarDisplay.Mode.CARAPPS && !display.home()) stopCarApps(openAa = false)
+                }
             }
             return
         }

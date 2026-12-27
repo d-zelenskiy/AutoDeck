@@ -398,4 +398,11 @@
     <string name="settings_standalone_carapps_summary">Запускать Car Apps вместо эмуляции Android Auto (альфа)</string>
     <string name="fgs_carapps">На экране авто открыт Car Apps</string>
     <string name="dev_car_apps_preview">Предпросмотр Car Apps (без Android Auto)</string>
+    <string name="carapps_nav_back">Назад</string>
+    <string name="carapps_nav_home">Домой</string>
+    <string name="carapps_nav_apps">Приложения</string>
+    <string name="carapps_continue">Продолжить</string>
+    <string name="carapps_continue_hint">Вернуться к последнему приложению</string>
+    <string name="carapps_quick_apps">Приложения</string>
+    <string name="carapps_all_apps">Все приложения</string>
 </resources>

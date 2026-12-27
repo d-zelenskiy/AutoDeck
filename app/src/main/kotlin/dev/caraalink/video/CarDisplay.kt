@@ -300,6 +300,17 @@ class CarDisplay(
         return true
     }
 
+    /** Car hardware HOME in Car Apps; returns false when the host has no home handler. */
+    fun home(): Boolean {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            main.post { home() }
+            return true
+        }
+        val p = presentation as? CarAppsPresentation ?: return false
+        if (mode != Mode.CARAPPS) return false
+        return p.handleHome()
+    }
+
     /** Car touch in car-display pixels, delivered to whatever is on screen. */
     fun touch(action: Int, x: Float, y: Float) = main.post {
         val view = presentation?.window?.decorView ?: return@post

@@ -355,4 +355,11 @@
     <string name="settings_standalone_carapps_summary">ابدأ بـ Car Apps بدل محاكاة Android Auto (ألفا)</string>
     <string name="fgs_carapps">Car Apps معروض على شاشة السيارة</string>
     <string name="dev_car_apps_preview">معاينة Car Apps (بدون Android Auto)</string>
+    <string name="carapps_nav_back">رجوع</string>
+    <string name="carapps_nav_home">الرئيسية</string>
+    <string name="carapps_nav_apps">التطبيقات</string>
+    <string name="carapps_continue">متابعة</string>
+    <string name="carapps_continue_hint">ارجع لما كنت عليه</string>
+    <string name="carapps_quick_apps">التطبيقات</string>
+    <string name="carapps_all_apps">كل التطبيقات</string>
 </resources>

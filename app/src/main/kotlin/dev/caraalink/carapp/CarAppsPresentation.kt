@@ -110,4 +110,7 @@ class CarAppsPresentation(
     fun handleBack() {
         backDispatcher.onBackPressed()
     }
+
+    /** Car's hardware HOME key: returns to the Car Apps home screen. */
+    fun handleHome(): Boolean = runtime?.onHomeKey?.invoke() ?: false
 }
