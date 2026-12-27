@@ -36,6 +36,7 @@ class CarStatusPresentation(
     private val onOpenAa: () -> Unit,
     private val onMirror: () -> Unit,
     private val onDesktop: () -> Unit,
+    private val onCarApps: () -> Unit,
 ) : Presentation(context, display) {
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -93,6 +94,8 @@ class CarStatusPresentation(
             }
             row.addView(outlineButton(R.string.car_desktop) { onDesktop() })
             row.addView(outlineButton(R.string.car_mirror) { onMirror() },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(16) })
+            row.addView(outlineButton(R.string.carapps_title) { onCarApps() },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(16) })
             column.addView(row, spaced(top = dp(20)))
         }

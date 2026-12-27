@@ -119,3 +119,25 @@ fun DesktopAction(active: Boolean) {
         )
     }
 }
+
+
+private fun carAppsIntent(context: Context, action: String) =
+    Intent(context, UsbLinkForegroundService::class.java).setAction(action)
+
+/** Home's standalone Car Apps action: host Car App Library apps without starting Android Auto. */
+@Composable
+fun CarAppsAction(active: Boolean) {
+    val context = LocalContext.current
+    if (active) {
+        GlowButton(stringResource(R.string.mirror_back_to_aa), {
+            context.startService(
+                carAppsIntent(context, UsbLinkForegroundService.ACTION_STOP_CARAPPS)
+                    .putExtra(UsbLinkForegroundService.EXTRA_OPEN_AA, true),
+            )
+        })
+    } else {
+        DashLink(stringResource(R.string.carapps_start)) {
+            context.startService(carAppsIntent(context, UsbLinkForegroundService.ACTION_START_CARAPPS))
+        }
+    }
+}

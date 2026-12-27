@@ -42,7 +42,7 @@ class CarSession(
     private var encoder: CarVideoEncoder? = null
     private var pxc: PxcChannel? = null
     private val features = CarFeatures(context)
-    private val display = CarDisplay(context, onOpenAa = { openAndroidAuto() }, onMirror = { askForMirror() }, onDesktop = { startDesktop() })
+    private val display = CarDisplay(context, onOpenAa = { openAndroidAuto() }, onMirror = { askForMirror() }, onDesktop = { startDesktop() }, onCarApps = { startCarApps() })
 
     /** The driver left Android Auto on purpose; stay on Closed until they tap to reopen. */
     private fun closeAa() {
@@ -138,7 +138,7 @@ class CarSession(
             // Closing an Android Auto connection mid-handshake wedges its server ("Already connected" later).
             if (!keepAndroidAuto) dev.caraalink.aa.AaSessionProbe.active?.stop()
         }
-        ConnectionStateHolder.update { it.copy(mirroring = false, desktop = false) }
+        ConnectionStateHolder.update { it.copy(mirroring = false, desktop = false, carApps = false) }
         watchdog.removeCallbacks(statsTicker)
         aaWatchdog.removeCallbacksAndMessages(null)
         pollThread?.interrupt()
@@ -506,7 +506,7 @@ class CarSession(
     }
 
     private fun showAaSurface(evenIfAway: Boolean = false) {
-        if (!evenIfAway && (display.mode == CarDisplay.Mode.MIRROR || display.mode == CarDisplay.Mode.DESKTOP)) {
+        if (!evenIfAway && (display.mode == CarDisplay.Mode.MIRROR || display.mode == CarDisplay.Mode.DESKTOP || display.mode == CarDisplay.Mode.CARAPPS)) {
             // Android Auto finished starting after the driver switched away: keep it ready in the background.
             logger.log("AA ready while ${display.mode} is on the car -- keeping it in the background")
             return
@@ -633,8 +633,13 @@ class CarSession(
         // status screen (or the notification), never started on top of AA automatically.
         if (!autoLaunchedAa) {
             autoLaunchedAa = true
-            logger.log("AutoDeck: starting Android Auto emulation")
-            openAndroidAuto()
+            if (AppSettings.standaloneCarApps(context)) {
+                logger.log("AutoDeck: starting standalone Car Apps (no Android Auto)")
+                startCarApps()
+            } else {
+                logger.log("AutoDeck: starting Android Auto emulation")
+                openAndroidAuto()
+            }
         }
     }
 
@@ -673,6 +678,13 @@ class CarSession(
             }
             return
         }
+        if (display.mode == CarDisplay.Mode.CARAPPS) {
+            when (key) {
+                MirrorControlChannel.KEY_BACK -> if (!display.back()) stopCarApps(openAa = false)
+                MirrorControlChannel.KEY_HOME -> stopCarApps(openAa = false)
+            }
+            return
+        }
         if (key == MirrorControlChannel.KEY_HOME || key == MirrorControlChannel.KEY_BACK) closeAa()
     }
 
@@ -698,7 +710,7 @@ class CarSession(
         pollThread = null
         AndroidAutoServer.cancelNeedsTap(context)
         display.showMirror(projection) { stopMirror(openAa = false) }
-        ConnectionStateHolder.update { it.copy(mirroring = true, desktop = false) }
+        ConnectionStateHolder.update { it.copy(mirroring = true, desktop = false, carApps = false) }
     }
 
     /** Back from the phone screen to Closed, or straight to Android Auto with [openAa]. */
@@ -769,7 +781,7 @@ class CarSession(
                     shell,
                     onReady = { id, fresh ->
                         logger.log("car apps: display $id${if (fresh) " (new)" else " (back)"}")
-                        ConnectionStateHolder.update { it.copy(desktop = true, mirroring = false) }
+                        ConnectionStateHolder.update { it.copy(desktop = true, mirroring = false, carApps = false) }
                         AppSettings.setUsedCarApps(context)
                         // AutoDeck always keeps an emulated AA session in the background.
                         startAndroidAutoBackground()
@@ -812,6 +824,38 @@ class CarSession(
         }
     }
 
+    // --- standalone Car Apps host (alpha, no Android Auto) ---
+
+    /** The car's "Car Apps" button or the standalone startup setting: host Car App Library apps ourselves. */
+    fun startCarApps() {
+        main.post {
+            if (released) return@post
+            logger.log("car apps host: starting standalone (no Android Auto)")
+            aaWatchdog.removeCallbacks(aaWatchdogTick)
+            pollThread?.interrupt()
+            pollThread = null
+            AndroidAutoServer.cancelNeedsTap(context)
+            // Standalone mode must not keep a gearhead session alive in the background.
+            dev.caraalink.aa.AaSessionProbe.active?.stop()
+            ConnectionStateHolder.update { it.copy(carApps = true, desktop = false, mirroring = false) }
+            display.showCarApps(onExit = {
+                if (released) Unit else stopCarApps(openAa = false)
+            })
+        }
+    }
+
+    /** Back from standalone Car Apps to Closed, or straight to Android Auto with [openAa]. */
+    fun stopCarApps(openAa: Boolean) {
+        main.post {
+            if (released) return@post
+            val active = display.mode == CarDisplay.Mode.CARAPPS
+            if (!active) return@post
+            logger.log("car apps host: stopped (openAa=$openAa)")
+            ConnectionStateHolder.update { it.copy(carApps = false) }
+            if (openAa) openAndroidAuto() else display.showStatus(CarScreen.CLOSED)
+        }
+    }
+
     /** Back from full-screen apps to Closed, or straight to Android Auto with [openAa]. */
     fun stopDesktop(openAa: Boolean) {
         main.post {
@@ -819,7 +863,7 @@ class CarSession(
             val active = display.mode == CarDisplay.Mode.DESKTOP
             if (!active && display.screen != CarScreen.DESKTOP_SETUP && display.screen != CarScreen.DESKTOP_FAILED) return@post
             logger.log("car apps: stopped (openAa=$openAa)")
-            ConnectionStateHolder.update { it.copy(desktop = false) }
+            ConnectionStateHolder.update { it.copy(desktop = false, carApps = false) }
             if (openAa) openAndroidAuto() else display.showStatus(CarScreen.CLOSED)
         }
     }

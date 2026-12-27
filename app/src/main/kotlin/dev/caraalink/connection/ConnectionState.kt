@@ -41,6 +41,8 @@ data class ConnectionSnapshot(
     val mirroring: Boolean = false,
     /** Full-screen apps (Shizuku) are on the car instead of Android Auto. */
     val desktop: Boolean = false,
+    /** Standalone Car Apps host is on the car instead of Android Auto. */
+    val carApps: Boolean = false,
 )
 
 /**

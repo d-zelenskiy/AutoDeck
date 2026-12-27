@@ -181,6 +181,7 @@ fun HomeScreen(onOpenSettings: () -> Unit, onOpenNearby: () -> Unit) {
                 HomeState.READY -> R.string.home_ready_body
                 HomeState.NEEDS_TAP -> R.string.home_needs_tap_body
                 HomeState.CONNECTED -> when {
+                    connection.carApps -> R.string.carapps_active_body
                     connection.mirroring -> R.string.mirror_active_body
                     connection.desktop -> R.string.desktop_active_body
                     else -> R.string.home_connected_body
@@ -233,6 +234,7 @@ fun HomeScreen(onOpenSettings: () -> Unit, onOpenNearby: () -> Unit) {
             if (carConnected) {
                 if (!connection.mirroring) DesktopAction(connection.desktop)
                 if (!connection.desktop) MirrorAction(connection.mirroring)
+                if (!connection.mirroring && !connection.desktop) CarAppsAction(connection.carApps)
                 Spacer(Modifier.height(4.dp))
             }
             HomeActions(state, connection, onOpenNearby)

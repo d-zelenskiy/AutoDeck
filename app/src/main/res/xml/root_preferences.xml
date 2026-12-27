@@ -118,6 +118,11 @@
     </PreferenceCategory>
 
     <PreferenceCategory android:title="@string/settings_experimental">
+        <SwitchPreferenceCompat
+            android:key="standalone_carapps"
+            android:title="@string/settings_standalone_carapps"
+            android:summary="@string/settings_standalone_carapps_summary"
+            android:defaultValue="false" />
         <Preference
             android:key="open_hud"
             android:title="@string/home_open_hud"

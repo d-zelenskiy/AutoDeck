@@ -76,6 +76,9 @@ object AppSettings {
     fun setCarLauncherDark(context: Context, value: Boolean) =
         prefs(context).edit().putBoolean("car_launcher_dark", value).apply()
 
+    /** Alpha: show standalone Car Apps on the car instead of starting Android Auto emulation. */
+    fun standaloneCarApps(context: Context): Boolean = prefs(context).getBoolean("standalone_carapps", false)
+
     fun resolutionMode(context: Context): ResolutionMode =
         when (prefs(context).getString("video_resolution_mode", "auto")) {
             "custom" -> ResolutionMode.CUSTOM

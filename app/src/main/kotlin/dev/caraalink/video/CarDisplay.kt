@@ -13,6 +13,7 @@ import android.view.Display
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.WindowManager
+import dev.caraalink.carapp.CarAppsPresentation
 
 /**
  * Owns what the car sees. One private virtual display (never seen by DeX)
@@ -26,8 +27,9 @@ class CarDisplay(
     private val onOpenAa: () -> Unit,
     private val onMirror: () -> Unit,
     private val onDesktop: () -> Unit,
+    private val onCarApps: () -> Unit,
 ) {
-    enum class Mode { STATUS, AA, MIRROR, DESKTOP }
+    enum class Mode { STATUS, AA, MIRROR, DESKTOP, CARAPPS }
 
     /** Modes where something outside this display (screen capture, the Shizuku helper) renders into the encoder. */
     private val handedOff get() = mode == Mode.MIRROR
@@ -235,6 +237,16 @@ class CarDisplay(
     private var aaMargin: Pair<Int, Int> = 0 to 0
     private var aaOnSurface: ((Surface?) -> Unit)? = null
     private var aaOnTouch: ((pointers: List<Triple<Int, Int, Int>>, actionIndex: Int, action: Int) -> Unit)? = null
+    private var carAppsOnExit: (() -> Unit)? = null
+
+    /** Standalone Car Apps host screen, without starting Android Auto in the background. */
+    fun showCarApps(onExit: () -> Unit) = main.post {
+        leaveMirror()
+        carAppsOnExit = onExit
+        mode = Mode.CARAPPS
+        screen = CarScreen.CLOSED
+        showCurrent()
+    }
 
     private fun showCurrent() {
         if (handedOff) return
@@ -251,9 +263,10 @@ class CarDisplay(
                         onBack = back, onApps = apps, onAndroidAuto = aa,
                     )
                 }
+                mode == Mode.CARAPPS -> CarAppsPresentation(context, display) { carAppsOnExit?.invoke() }
                 else -> {
                     mode = Mode.STATUS
-                    CarStatusPresentation(context, display, screen, onOpenAa, onMirror, onDesktop)
+                    CarStatusPresentation(context, display, screen, onOpenAa, onMirror, onDesktop, onCarApps)
                 }
             }.also { it.show() }
         } catch (e: WindowManager.InvalidDisplayException) {
@@ -270,6 +283,13 @@ class CarDisplay(
             onSurface = { s -> aaOnSurface?.invoke(s) },
             onTouch = { pointers, actionIndex, action -> aaOnTouch?.invoke(pointers, actionIndex, action) },
         )
+    }
+
+    /** Car hardware Back in Car Apps: true when the host handled it (app or list popped). */
+    fun back(): Boolean {
+        val p = presentation as? CarAppsPresentation ?: return false
+        p.handleBack()
+        return true
     }
 
     /** Car touch in car-display pixels, delivered to whatever is on screen. */

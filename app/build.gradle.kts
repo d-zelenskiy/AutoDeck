@@ -26,9 +26,9 @@ android {
         // Single source of truth is gradle.properties (appVersionName/appVersionCode);
         // CI can still override with -PversionCode / -PversionName.
         versionCode = providers.gradleProperty("versionCode").orNull?.toInt()
-            ?: providers.gradleProperty("appVersionCode").orNull?.toInt() ?: 5
+            ?: providers.gradleProperty("appVersionCode").orNull?.toInt() ?: 6
         versionName = providers.gradleProperty("versionName").orNull
-            ?: providers.gradleProperty("appVersionName").orNull ?: "0.1.4"
+            ?: providers.gradleProperty("appVersionName").orNull ?: "0.2.0"
         buildConfigField("String", "GIT_SHA", "\"${gitSha()}\"")
     }
 
@@ -116,6 +116,18 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.activity:activity-compose:1.9.0")
     implementation("com.google.zxing:core:3.5.3")
+    // Car App Library host (standalone Car Apps alpha mode).
+    // Pinned to Kotlin 1.9: car-app 1.8.0-rc01 is compiled with Kotlin 2.1 and would otherwise
+    // pull kotlin-stdlib 2.1.20 (whose SpillingKt collides with our Kadb compatibility shim).
+    implementation("androidx.car.app:app:1.8.0-rc01") {
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-common")
+    }
+    implementation("androidx.car.app:app-projected:1.8.0-rc01") {
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-common")
+    }
+    implementation("androidx.compose.material:material-icons-extended")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")

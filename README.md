@@ -48,3 +48,5 @@ Release-сборка подписывается ключом из `keystore.prop
 Разработано dzelenskiy · [github.com/d-zelenskiy](https://github.com/d-zelenskiy)
 
 GPL-3.0 — см. [LICENSE](LICENSE).
+
+Standalone Car Apps host is based on [F-Auto](https://github.com/malashhab/F-Auto) / [AARE](https://github.com/prototux/AARE) (GPL-3.0-or-later).

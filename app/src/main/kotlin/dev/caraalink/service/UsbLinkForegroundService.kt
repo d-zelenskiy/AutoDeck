@@ -145,7 +145,7 @@ class UsbLinkForegroundService : Service() {
         ConnectionStateHolder.update {
             it.copy(
                 link = CarLink.NONE, phase = ConnectionPhase.DISCONNECTED, lastError = null,
-                mirroring = false, desktop = false,
+                mirroring = false, desktop = false, carApps = false,
             )
         }
         val car = AppSettings.wirelessCar(this@UsbLinkForegroundService)
@@ -210,6 +210,8 @@ class UsbLinkForegroundService : Service() {
             ACTION_MIRROR_DENIED -> session?.onMirrorDenied()
             ACTION_START_DESKTOP -> session?.startDesktop()
             ACTION_STOP_DESKTOP -> session?.stopDesktop(openAa = intent.getBooleanExtra(EXTRA_OPEN_AA, false))
+            ACTION_START_CARAPPS -> session?.startCarApps()
+            ACTION_STOP_CARAPPS -> session?.stopCarApps(openAa = intent.getBooleanExtra(EXTRA_OPEN_AA, false))
             ACTION_STOP -> {
                 Log.i(TAG, "onStartCommand: ACTION_STOP")
                 stopping = true
@@ -741,7 +743,7 @@ class UsbLinkForegroundService : Service() {
             val active = it.wireless == WirelessPhase.SEARCHING || it.wireless == WirelessPhase.CONNECTING || it.wireless == WirelessPhase.RECONNECTING
             it.copy(
                 link = CarLink.NONE, wireless = if (active) WirelessPhase.IDLE else it.wireless,
-                phase = ConnectionPhase.DISCONNECTED, lastError = null, mirroring = false, desktop = false,
+                phase = ConnectionPhase.DISCONNECTED, lastError = null, mirroring = false, desktop = false, carApps = false,
             )
         }
         sniffer?.stop()
@@ -835,16 +837,22 @@ class UsbLinkForegroundService : Service() {
                 when {
                     snapshot.mirroring -> getString(R.string.fgs_mirroring)
                     snapshot.desktop -> getString(R.string.fgs_desktop)
+                    snapshot.carApps -> getString(R.string.fgs_carapps)
                     else -> statusText
                 },
             )
             .setOngoing(true)
             .setContentIntent(openAppIntent)
-        if (snapshot.mirroring || snapshot.desktop) {
+        if (snapshot.mirroring || snapshot.desktop || snapshot.carApps) {
+            val action = when {
+                snapshot.desktop -> ACTION_STOP_DESKTOP
+                snapshot.carApps -> ACTION_STOP_CARAPPS
+                else -> ACTION_STOP_MIRROR
+            }
             val backToAa = PendingIntent.getService(
                 this, 1,
                 Intent(this, UsbLinkForegroundService::class.java)
-                    .setAction(if (snapshot.desktop) ACTION_STOP_DESKTOP else ACTION_STOP_MIRROR)
+                    .setAction(action)
                     .putExtra(EXTRA_OPEN_AA, true),
                 PendingIntent.FLAG_IMMUTABLE,
             )
@@ -903,6 +911,8 @@ class UsbLinkForegroundService : Service() {
         const val ACTION_MIRROR_DENIED = "dev.caraalink.service.action.MIRROR_DENIED"
         const val ACTION_START_DESKTOP = "dev.caraalink.service.action.START_DESKTOP"
         const val ACTION_STOP_DESKTOP = "dev.caraalink.service.action.STOP_DESKTOP"
+        const val ACTION_START_CARAPPS = "dev.caraalink.service.action.START_CARAPPS"
+        const val ACTION_STOP_CARAPPS = "dev.caraalink.service.action.STOP_CARAPPS"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
         const val EXTRA_OPEN_AA = "open_aa"
