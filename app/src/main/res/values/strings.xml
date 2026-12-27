@@ -348,4 +348,14 @@
     <string name="launcher_unit_m">m</string>
     <string name="launcher_unit_min">min</string>
     <string name="launcher_window_error">Couldn\'t open the window</string>
+    <string name="settings_share_app">Share AutoDeck</string>
+    <string name="share_app_title">Share AutoDeck</string>
+    <string name="share_app_chooser">Share AutoDeck</string>
+    <string name="share_app_subject">AutoDeck</string>
+    <string name="share_app_text">AutoDeck — Android Auto and apps on your car screen: %1$s</string>
+    <string name="share_app_send_link">Share link</string>
+    <string name="share_app_send_qr">Share QR</string>
+    <string name="share_app_qr_desc">QR code with the AutoDeck link</string>
+    <string name="settings_experimental">Experimental</string>
+    <string name="settings_experimental_open_hud_summary">Experimental Material 3 car launcher preview on the phone</string>
 </resources>

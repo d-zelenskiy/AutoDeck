@@ -237,7 +237,6 @@ fun HomeScreen(onOpenSettings: () -> Unit, onOpenNearby: () -> Unit) {
             }
             HomeActions(state, connection, onOpenNearby)
             ShizukuHint()
-            HudButton()
             SendLogsLink()
         }
     }
@@ -292,16 +291,6 @@ private fun ShizukuHint() {
             .clickable { dev.caraalink.desktop.Desktop.fixNextStep(context) }
             .padding(horizontal = 14.dp, vertical = 8.dp),
     )
-}
-
-/** Opens the full-screen cyberpunk HUD launcher on the phone. */
-@Composable
-private fun HudButton() {
-    val context = LocalContext.current
-    Spacer(Modifier.height(4.dp))
-    GlowButton(stringResource(R.string.home_open_hud), {
-        context.startActivity(Intent(context, dev.caraalink.desktop.CarLauncherActivity::class.java))
-    })
 }
 
 /** Zips the logs and opens the share sheet, so a tester far away can send them over any chat app. */

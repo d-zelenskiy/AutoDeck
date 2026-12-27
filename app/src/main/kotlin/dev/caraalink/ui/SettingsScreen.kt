@@ -78,6 +78,7 @@ fun SubScreen(title: String, onBack: () -> Unit, content: @Composable ColumnScop
 @Composable
 fun SettingsScreen(onBack: () -> Unit, onHelp: () -> Unit, onAbout: () -> Unit, onDiagnostics: () -> Unit) {
     val context = LocalContext.current
+    var share by remember { mutableStateOf(false) }
     SubScreen(stringResource(R.string.settings), onBack) {
         DashGroup {
             DesktopRow()
@@ -90,12 +91,16 @@ fun SettingsScreen(onBack: () -> Unit, onHelp: () -> Unit, onAbout: () -> Unit, 
             UpdateRow()
             SettingsRow(painterResource(R.drawable.ic_diagnostics), stringResource(R.string.settings_diagnostics), onDiagnostics)
             SettingsRow(painterResource(R.drawable.ic_help), stringResource(R.string.help), onHelp)
+            SettingsRow(painterResource(R.drawable.ic_share), stringResource(R.string.settings_share_app)) {
+                share = true
+            }
             SettingsRow(rememberVectorPainter(Icons.Rounded.Info), stringResource(R.string.settings_about), onAbout)
             SettingsRow(painterResource(R.drawable.ic_tune), stringResource(R.string.settings_advanced)) {
                 context.startActivity(Intent(context, SettingsActivity::class.java))
             }
         }
     }
+    if (share) ShareAppDialog { share = false }
 }
 
 /** The remembered car, with Forget; hidden when there is none. */

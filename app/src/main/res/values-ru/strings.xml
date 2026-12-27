@@ -345,4 +345,14 @@
     <string name="launcher_unit_m">м</string>
     <string name="launcher_unit_min">мин</string>
     <string name="launcher_window_error">Не удалось открыть окно</string>
+    <string name="settings_share_app">Поделиться AutoDeck</string>
+    <string name="share_app_title">Поделиться AutoDeck</string>
+    <string name="share_app_chooser">Поделиться AutoDeck</string>
+    <string name="share_app_subject">AutoDeck</string>
+    <string name="share_app_text">AutoDeck — Android Auto и приложения на экране авто: %1$s</string>
+    <string name="share_app_send_link">Отправить ссылку</string>
+    <string name="share_app_send_qr">Отправить QR</string>
+    <string name="share_app_qr_desc">QR-код со ссылкой на AutoDeck</string>
+    <string name="settings_experimental">Экспериментальные</string>
+    <string name="settings_experimental_open_hud_summary">Экспериментальный предпросмотр лаунчера Material 3 на телефоне</string>
 </resources>

@@ -16,6 +16,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
@@ -30,6 +34,7 @@ private const val SOURCE_URL = "https://github.com/d-zelenskiy"
 
 @Composable
 fun AboutScreen(onBack: () -> Unit) {
+    var share by remember { androidx.compose.runtime.mutableStateOf(false) }
     SubScreen(stringResource(R.string.settings_about), onBack) {
         Column(Modifier.padding(horizontal = 24.dp)) {
             Spacer(Modifier.height(24.dp))
@@ -51,8 +56,16 @@ fun AboutScreen(onBack: () -> Unit) {
             Link(stringResource(R.string.about_credit), CREDIT_URL)
             Link(stringResource(R.string.about_license), LICENSE_URL)
             Link(stringResource(R.string.about_source), SOURCE_URL)
+            Text(
+                stringResource(R.string.settings_share_app),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.primary,
+                textDecoration = TextDecoration.Underline,
+                modifier = Modifier.clickable { share = true }.padding(vertical = 10.dp),
+            )
         }
     }
+    if (share) ShareAppDialog { share = false }
 }
 
 @Composable

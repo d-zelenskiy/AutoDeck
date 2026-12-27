@@ -117,6 +117,13 @@
             android:defaultValue="auto" />
     </PreferenceCategory>
 
+    <PreferenceCategory android:title="@string/settings_experimental">
+        <Preference
+            android:key="open_hud"
+            android:title="@string/home_open_hud"
+            android:summary="@string/settings_experimental_open_hud_summary" />
+    </PreferenceCategory>
+
     <PreferenceCategory android:title="Debug">
         <SwitchPreferenceCompat
             android:key="debug_verbose_logging"

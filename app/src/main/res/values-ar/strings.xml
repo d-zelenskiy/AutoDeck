@@ -302,4 +302,14 @@
     <string name="launcher_unit_m">م</string>
     <string name="launcher_unit_min">د</string>
     <string name="launcher_window_error">ما قدر يفتح النافذة</string>
+    <string name="settings_share_app">شارك AutoDeck</string>
+    <string name="share_app_title">شارك AutoDeck</string>
+    <string name="share_app_chooser">شارك AutoDeck</string>
+    <string name="share_app_subject">AutoDeck</string>
+    <string name="share_app_text">AutoDeck — Android Auto والتطبيقات على شاشة السيارة: %1$s</string>
+    <string name="share_app_send_link">مشاركة الرابط</string>
+    <string name="share_app_send_qr">مشاركة رمز QR</string>
+    <string name="share_app_qr_desc">رمز QR لرابط AutoDeck</string>
+    <string name="settings_experimental">تجريبية</string>
+    <string name="settings_experimental_open_hud_summary">معاينة تجريبية لمشغّل Material 3 على الهاتف</string>
 </resources>

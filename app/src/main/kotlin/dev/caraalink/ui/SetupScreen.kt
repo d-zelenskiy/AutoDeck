@@ -148,9 +148,6 @@ fun SetupScreen(onDone: () -> Unit, onOpenSettings: () -> Unit) {
                     }
                 }
                 StepCard(4, step, R.string.setup_car_title, R.string.setup_car_body, action = null)
-                TextButton(onClick = {
-                    context.startActivity(Intent(context, dev.caraalink.desktop.CarLauncherActivity::class.java))
-                }) { Text(stringResource(R.string.home_open_hud)) }
                 Spacer(Modifier.height(24.dp))
             }
         }

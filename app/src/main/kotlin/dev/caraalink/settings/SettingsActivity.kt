@@ -66,6 +66,10 @@ class SettingsActivity : AppCompatActivity() {
                 showCarProfilesDialog()
                 true
             }
+            findPreference<Preference>("open_hud")?.setOnPreferenceClickListener {
+                startActivity(Intent(requireContext(), dev.caraalink.desktop.CarLauncherActivity::class.java))
+                true
+            }
         }
 
         private fun showCarProfilesDialog() {
