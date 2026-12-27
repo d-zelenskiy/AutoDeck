@@ -32,12 +32,8 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
     <!-- Standalone Car Apps host: apps built with androidx.car.app up to 1.8.0-beta01 trust a
-         host holding TEMPLATE_RENDERER (declared here as a normal permission because Android
-         Auto's system copy isn't present on every phone). -->
-    <permission
-        android:name="android.car.permission.TEMPLATE_RENDERER"
-        android:protectionLevel="normal"
-        tools:ignore="ReservedSystemPermission" />
+         host holding TEMPLATE_RENDERER. We only request it: redeclaring it here collides with
+         another host on the phone (e.g. F-Auto, which declares it as a normal permission). -->
     <uses-permission android:name="android.car.permission.TEMPLATE_RENDERER" />
     <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
     <uses-permission android:name="androidx.car.app.NAVIGATION_TEMPLATES" />
