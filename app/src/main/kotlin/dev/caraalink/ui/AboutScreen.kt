@@ -34,7 +34,7 @@ private const val SOURCE_URL = "https://github.com/d-zelenskiy"
 
 @Composable
 fun AboutScreen(onBack: () -> Unit) {
-    var share by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var share by remember { mutableStateOf(false) }
     SubScreen(stringResource(R.string.settings_about), onBack) {
         Column(Modifier.padding(horizontal = 24.dp)) {
             Spacer(Modifier.height(24.dp))

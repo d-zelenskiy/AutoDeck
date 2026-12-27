@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
@@ -17,9 +18,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -33,6 +36,9 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import dev.caraalink.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /** Public download link shared with other people. */
@@ -45,12 +51,12 @@ private fun shareIntent(context: Context) =
         putExtra(Intent.EXTRA_TEXT, context.getString(R.string.share_app_text, APP_SHARE_URL))
     }
 
-/** Opens the system share sheet with the app link as text. */
-fun shareApp(context: Context) {
-    runCatching {
-        context.startActivity(Intent.createChooser(shareIntent(context), context.getString(R.string.share_app_chooser)))
-    }
-}
+/** Opens the system share sheet with the app link as text. Returns false if no share sheet could open. */
+fun shareApp(context: Context): Boolean = runCatching {
+    context.startActivity(Intent.createChooser(shareIntent(context), context.getString(R.string.share_app_chooser)))
+}.onFailure {
+    Toast.makeText(context, R.string.share_app_failed, Toast.LENGTH_SHORT).show()
+}.isSuccess
 
 private fun generateQr(text: String, sizePx: Int = 640): Bitmap {
     val matrix = QRCodeWriter().encode(
@@ -59,7 +65,8 @@ private fun generateQr(text: String, sizePx: Int = 640): Bitmap {
         sizePx,
         sizePx,
         mapOf(
-            EncodeHintType.MARGIN to 1,
+            // ISO/IEC 18004 requires a 4-module quiet zone so any camera can scan the shared PNG.
+            EncodeHintType.MARGIN to 4,
             EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
         ),
     )
@@ -73,20 +80,18 @@ private fun generateQr(text: String, sizePx: Int = 640): Bitmap {
     return Bitmap.createBitmap(pixels, matrix.width, matrix.height, Bitmap.Config.ARGB_8888)
 }
 
-private fun shareQr(context: Context, bitmap: Bitmap) {
-    runCatching {
-        val dir = File(context.cacheDir, "share").apply { mkdirs() }
-        val file = File(dir, "autodeck-qr.png")
-        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "image/png"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_TEXT, context.getString(R.string.share_app_text, APP_SHARE_URL))
-            clipData = ClipData.newUri(context.contentResolver, "AutoDeck QR", uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(Intent.createChooser(send, context.getString(R.string.share_app_chooser)))
+private fun qrShareIntent(context: Context, bitmap: Bitmap): Intent? {
+    val dir = File(context.cacheDir, "share").apply { mkdirs() }
+    val file = File(dir, "autodeck-qr.png")
+    val written = file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    if (!written) return null
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    return Intent(Intent.ACTION_SEND).apply {
+        type = "image/png"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_TEXT, context.getString(R.string.share_app_text, APP_SHARE_URL))
+        clipData = ClipData.newUri(context.contentResolver, "AutoDeck QR", uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 }
 
@@ -94,6 +99,7 @@ private fun shareQr(context: Context, bitmap: Bitmap) {
 @Composable
 fun ShareAppDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val qr = remember(APP_SHARE_URL) { generateQr(APP_SHARE_URL) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -103,6 +109,7 @@ fun ShareAppDialog(onDismiss: () -> Unit) {
                 Image(
                     bitmap = qr.asImageBitmap(),
                     contentDescription = stringResource(R.string.share_app_qr_desc),
+                    filterQuality = FilterQuality.None,
                     modifier = Modifier.size(220.dp).background(Color.White, RoundedCornerShape(16.dp)).padding(10.dp),
                 )
                 Spacer(Modifier.height(12.dp))
@@ -116,14 +123,24 @@ fun ShareAppDialog(onDismiss: () -> Unit) {
         },
         confirmButton = {
             TextButton(onClick = {
-                shareApp(context)
-                onDismiss()
+                if (shareApp(context)) onDismiss()
             }) { Text(stringResource(R.string.share_app_send_link), fontWeight = FontWeight.Bold) }
         },
         dismissButton = {
             TextButton(onClick = {
-                shareQr(context, qr)
-                onDismiss()
+                scope.launch {
+                    val intent = withContext(Dispatchers.IO) {
+                        runCatching { qrShareIntent(context, qr) }.getOrNull()
+                    }
+                    val started = intent != null && runCatching {
+                        context.startActivity(Intent.createChooser(intent, context.getString(R.string.share_app_chooser)))
+                    }.isSuccess
+                    if (started) {
+                        onDismiss()
+                    } else {
+                        Toast.makeText(context, R.string.share_app_failed, Toast.LENGTH_SHORT).show()
+                    }
+                }
             }) { Text(stringResource(R.string.share_app_send_qr)) }
         },
     )

@@ -358,4 +358,5 @@
     <string name="share_app_qr_desc">QR code with the AutoDeck link</string>
     <string name="settings_experimental">Experimental</string>
     <string name="settings_experimental_open_hud_summary">Experimental Material 3 car launcher preview on the phone</string>
+    <string name="share_app_failed">Couldn\'t share</string>
 </resources>

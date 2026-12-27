@@ -312,4 +312,5 @@
     <string name="share_app_qr_desc">رمز QR لرابط AutoDeck</string>
     <string name="settings_experimental">تجريبية</string>
     <string name="settings_experimental_open_hud_summary">معاينة تجريبية لمشغّل Material 3 على الهاتف</string>
+    <string name="share_app_failed">ما قدر يشارك</string>
 </resources>

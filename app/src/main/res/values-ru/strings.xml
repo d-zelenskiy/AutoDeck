@@ -355,4 +355,5 @@
     <string name="share_app_qr_desc">QR-код со ссылкой на AutoDeck</string>
     <string name="settings_experimental">Экспериментальные</string>
     <string name="settings_experimental_open_hud_summary">Экспериментальный предпросмотр лаунчера Material 3 на телефоне</string>
+    <string name="share_app_failed">Не удалось поделиться</string>
 </resources>

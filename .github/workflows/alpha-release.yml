@@ -1,7 +1,7 @@
 name: Alpha Release
 # Every push to alpha (or a manual run) builds a signed release APK and
 # publishes it as a GitHub pre-release without touching the main release.
-run-name: "Alpha Release 0.1.2 #${{ github.run_number }}"
+run-name: "Alpha Release #${{ github.run_number }}"
 
 on:
   push:
