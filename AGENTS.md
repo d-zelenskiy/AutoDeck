@@ -69,6 +69,8 @@ The VoltAgent `awesome-claude-code-subagents` collection is installed locally fo
 
 Use them by asking the primary agent to run a compatible subagent, e.g. `code-reviewer`, `frontend-developer`, `backend-developer`, `ui-designer`, `debugger`, `test-automator`, `android-*`/`kotlin-*` specialists where present. Subagents can be launched in the background and in parallel: the primary agent keeps working on other tasks and receives each subagent's result when it finishes. Read-only/reviewer agents keep their original tool restrictions via OpenCode permissions.
 
+**Project rule: always involve subagents.** Every non-trivial task — code review, bug fix, feature, refactor, release/diagnostic investigation — must launch compatible subagents (e.g. `code-reviewer` / `kotlin-specialist` for changes, `debugger` for investigations) in the background/parallel, verify their findings against the code, and report/apply the fixes. Do not complete such work as the primary agent alone.
+
 ## Conventions
 
 - All user-facing strings are in `app/src/main/res/values*/strings.xml` (en, ru, ar).
