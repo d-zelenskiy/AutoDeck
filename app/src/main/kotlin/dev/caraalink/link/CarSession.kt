@@ -104,19 +104,40 @@ class CarSession(
         }
     }
 
+    private val releaseLock = Any()
+
     private fun onTransportClosed(reason: String) {
         Log.i(TAG, "transport closed: $reason")
-        release()
+        if (!release()) return
+        if (stopSilently) return
         ConnectionStateHolder.update { it.copy(phase = ConnectionPhase.ERROR, lastError = reason) }
         onEnded(reason)
     }
 
+    @Volatile private var stopSilently = false
+
     fun stop() {
-        transport?.stop("stopped by user") ?: release()
+        // User/service stop is a clean end, not an error for the UI.
+        stopSilently = true
+        runCatching { transport?.stop("stopped by user") }
+        release()
     }
 
-    private fun release() {
-        released = true
+    /** Physical USB unplug: tear down quietly without reporting ERROR or ending the service's session. */
+    fun stopFromDetach() {
+        stopSilently = true
+        runCatching { transport?.stop("unplugged") }
+        release()
+    }
+
+    /** @return false when this session was already released (so callers must not emit end/error). */
+    private fun release(): Boolean {
+        synchronized(releaseLock) {
+            if (released) return false
+            released = true
+            // Closing an Android Auto connection mid-handshake wedges its server ("Already connected" later).
+            if (!keepAndroidAuto) dev.caraalink.aa.AaSessionProbe.active?.stop()
+        }
         ConnectionStateHolder.update { it.copy(mirroring = false, desktop = false) }
         watchdog.removeCallbacks(statsTicker)
         aaWatchdog.removeCallbacksAndMessages(null)
@@ -124,8 +145,6 @@ class CarSession(
         pollThread = null
         AndroidAutoServer.cancelNeedsTap(context)
         dev.caraalink.aa.AaReconnectBus.onVideoSettingsChanged = null
-        // Closing an Android Auto connection mid-handshake wedges its server ("Already connected" later).
-        if (!keepAndroidAuto) dev.caraalink.aa.AaSessionProbe.active?.stop()
         aaDecoder?.stop()
         aaDecoder = null
         android.os.Handler(android.os.Looper.getMainLooper()).post { features.stop() }
@@ -133,6 +152,7 @@ class CarSession(
         encoder = null
         display.release()
         synchronized(frameLock) { dataStream = null; pullQueue.clear() }
+        return true
     }
 
     private fun onClientInfo(info: JSONObject) {
@@ -180,38 +200,63 @@ class CarSession(
         display.showStatus(CarScreen.STARTING)
         logger.log("openAndroidAuto: checking 127.0.0.1:5277 before starting")
         Thread({
-            if (!AndroidAutoServer.isRunning()) {
-                logger.log("openAndroidAuto: server not listening -- trying automatic restart")
-                AndroidAutoServer.restartBlocking(context) { logger.log("AA restart: $it") }
-            }
-            if (!AndroidAutoServer.isRunning()) {
-                logger.log("openAndroidAuto: server not listening -- waiting for the driver to start it")
-                openingAa = false
-                main.post {
-                    if (released) return@post
-                    display.showStatus(CarScreen.WAITING)
-                    AndroidAutoServer.notifyNeedsTap(context)
-                    startServerPoll(SERVER_POLL_MS)
+            try {
+                if (!AndroidAutoServer.isRunning()) {
+                    logger.log("openAndroidAuto: server not listening -- trying automatic restart")
+                    val restarted = AndroidAutoServer.restartBlocking(context) { logger.log("AA restart: $it") }
+                    if (restarted) {
+                        // Restart opens Android Auto settings on top of the app; go back to the app.
+                        runCatching {
+                            dev.caraalink.desktop.DirectAdb.runShellCommand(context, "input keyevent 4", { logger.log("return to app: $it") })
+                        }
+                    }
                 }
-                return@Thread
-            }
-            // Gearhead tears down the previous session for ~2s after an exit; don't race it.
-            Thread.sleep(2000)
-            if (!mayAutoOpenAa(released, display.screen)) {
-                logger.log("openAndroidAuto: unplugged or closed while starting -- not opening")
+                if (!AndroidAutoServer.isRunning()) {
+                    logger.log("openAndroidAuto: server not listening -- waiting for the driver to start it")
+                    openingAa = false
+                    main.post {
+                        if (released) return@post
+                        display.showStatus(CarScreen.WAITING)
+                        AndroidAutoServer.notifyNeedsTap(context)
+                        startServerPoll(SERVER_POLL_MS)
+                    }
+                    return@Thread
+                }
+                // Gearhead tears down the previous session for ~2s after an exit; don't race it.
+                Thread.sleep(2000)
+                if (!mayAutoOpenAa(released, display.screen)) {
+                    logger.log("openAndroidAuto: unplugged or closed while starting -- not opening")
+                    openingAa = false
+                    // Entered the app launcher while AA was still starting: keep AA in the background.
+                    if (!released && display.mode == CarDisplay.Mode.DESKTOP) startAndroidAutoBackground()
+                    return@Thread
+                }
+                // Wait for the previous probe's graceful ShutdownRequest so gearhead isn't still
+                // bound to the old socket when the new one connects.
+                dev.caraalink.aa.AaSessionProbe.awaitPreviousStop()
+                logger.log("openAndroidAuto: starting AA session probe")
+                val probe = dev.caraalink.aa.AaSessionProbe(context)
+                probe.onEstablished = {
+                    aaServerRestarts = 0
+                    AndroidAutoServer.cancelNeedsTap(context)
+                }
+                probe.onGaveUp = { main.post { onAaNotResponding() } }
+                val started = synchronized(releaseLock) {
+                    if (released) false else {
+                        probe.start()
+                        true
+                    }
+                }
                 openingAa = false
-                return@Thread
+                if (!started) {
+                    logger.log("openAndroidAuto: session released while starting -- probe not kept")
+                    return@Thread
+                }
+                main.post { if (!released) showAaSurface() }
+            } catch (t: Throwable) {
+                openingAa = false
+                throw t
             }
-            logger.log("openAndroidAuto: starting AA session probe")
-            val probe = dev.caraalink.aa.AaSessionProbe(context)
-            probe.onEstablished = {
-                aaServerRestarts = 0
-                AndroidAutoServer.cancelNeedsTap(context)
-            }
-            probe.onGaveUp = { main.post { onAaNotResponding() } }
-            probe.start()
-            openingAa = false
-            main.post { if (!released) showAaSurface() }
         }, "AA-server-check").start()
     }
 
@@ -231,7 +276,12 @@ class CarSession(
             try {
                 if (!AndroidAutoServer.isRunning()) {
                     logger.log("AA background: server not listening -- trying automatic restart")
-                    AndroidAutoServer.restartBlocking(context) { logger.log("AA background restart: $it") }
+                    val restarted = AndroidAutoServer.restartBlocking(context) { logger.log("AA background restart: $it") }
+                    if (restarted) {
+                        runCatching {
+                            dev.caraalink.desktop.DirectAdb.runShellCommand(context, "input keyevent 4", { logger.log("return to app: $it") })
+                        }
+                    }
                 }
                 if (!AndroidAutoServer.isRunning()) {
                     logger.log("AA background: server unavailable -- app launcher stays active")
@@ -240,6 +290,7 @@ class CarSession(
                 // Gearhead tears down the previous session for ~2s after an exit; don't race it.
                 Thread.sleep(2000)
                 if (released || dev.caraalink.aa.AaSessionProbe.active != null) return@Thread
+                dev.caraalink.aa.AaSessionProbe.awaitPreviousStop()
                 logger.log("AA background: starting AA session in background")
                 val probe = dev.caraalink.aa.AaSessionProbe(context)
                 probe.onEstablished = {
@@ -248,7 +299,13 @@ class CarSession(
                     logger.log("AA background: session established")
                 }
                 probe.onGaveUp = { logger.log("AA background: session probe gave up -- will retry when AA is opened") }
-                probe.start()
+                val started = synchronized(releaseLock) {
+                    if (released) false else {
+                        probe.start()
+                        true
+                    }
+                }
+                if (!started) logger.log("AA background: session released while starting -- probe not kept")
             } finally {
                 openingAaBackground = false
             }
@@ -477,6 +534,7 @@ class CarSession(
         // A restart dismisses the old presentation while staying in AA; only a real exit
         // (showStatus sets mode away from AA first) should stop the probe in onSurface(null).
         val myProbe = dev.caraalink.aa.AaSessionProbe.active
+        var myDecoder: dev.caraalink.aa.AaVideoDecoder? = null
         display.showAa(
             videoWidth = config.resolution.width,
             videoHeight = config.resolution.height,
@@ -486,22 +544,31 @@ class CarSession(
                 if (surface != null) {
                     val dec = dev.caraalink.aa.AaVideoDecoder(config.resolution.width, config.resolution.height)
                     dec.start(surface)
+                    myDecoder = dec
                     aaDecoder = dec
-                    myProbe?.attachVideoSink { ts, nal -> aaDecoder?.feed(ts, nal) }
+                    myProbe?.attachVideoSink { ts, nal -> if (aaDecoder === dec) dec.feed(ts, nal) }
                 } else {
-                    // End the session for real only when the driver closed Android Auto. Switching to car
-                    // apps or the phone screen keeps it running unseen, so coming back is instant.
-                    val mode = display.mode
-                    if (mode == dev.caraalink.video.CarDisplay.Mode.STATUS &&
-                        dev.caraalink.aa.AaSessionProbe.active === myProbe
-                    ) {
-                        myProbe?.stop()
-                    } else if (mode != dev.caraalink.video.CarDisplay.Mode.AA) {
-                        logger.log("AA kept in the background while $mode is on the car")
-                        myProbe?.attachVideoSink { _, _ -> }
+                    val dec = myDecoder
+                    if (dec != null && aaDecoder === dec) {
+                        // End the session for real only when the driver closed Android Auto. Switching to car
+                        // apps or the phone screen keeps it running unseen, so coming back is instant.
+                        val mode = display.mode
+                        if (mode == dev.caraalink.video.CarDisplay.Mode.STATUS &&
+                            dev.caraalink.aa.AaSessionProbe.active === myProbe
+                        ) {
+                            myProbe?.stop()
+                        } else if (mode != dev.caraalink.video.CarDisplay.Mode.AA) {
+                            logger.log("AA kept in the background while $mode is on the car")
+                            myProbe?.attachVideoSink { _, _ -> }
+                        }
+                        dec.stop()
+                        aaDecoder = null
+                        myDecoder = null
+                    } else {
+                        // A dismissed presentation's late surfaceDestroyed must not kill the decoder
+                        // of the presentation that replaced it.
+                        dec?.stop()
                     }
-                    aaDecoder?.stop()
-                    aaDecoder = null
                 }
             },
             onTouch = { pointers, actionIndex, action ->
@@ -560,17 +627,14 @@ class CarSession(
         display.attach(enc.inputSurface, config.encodeWidth, config.encodeHeight)
         watchdog.removeCallbacks(statsTicker)
         watchdog.postDelayed(statsTicker, STATS_INTERVAL_MS)
-        // AutoDeck: when car-apps are set up, show the app launcher on the car while
-        // the emulated Android Auto session runs in the background (tap Android Auto
-        // on the launcher bar to bring its picture back). Otherwise fall back to AA.
+        // AutoDeck: the car screen always starts with the emulated Android Auto head-unit
+        // session: the phone's Android Auto UI and all its apps are projected through the
+        // emulated AA link. The app launcher stays an explicit mode reached from the car's
+        // status screen (or the notification), never started on top of AA automatically.
         if (!autoLaunchedAa) {
             autoLaunchedAa = true
-            if (dev.caraalink.desktop.Desktop.status(context) == dev.caraalink.desktop.Desktop.Status.READY) {
-                logger.log("AutoDeck: starting app launcher + background Android Auto session")
-                startDesktop()
-            } else {
-                openAndroidAuto()
-            }
+            logger.log("AutoDeck: starting Android Auto emulation")
+            openAndroidAuto()
         }
     }
 
@@ -709,19 +773,22 @@ class CarSession(
                         AppSettings.setUsedCarApps(context)
                         // AutoDeck always keeps an emulated AA session in the background.
                         startAndroidAutoBackground()
-                        // Coming back from Android Auto shows the apps as they were.
                         if (fresh) {
                             Thread({
                                 val keyboard = AppSettings.carKeyboard(context)
                                 runCatching { shell.setImeLocal(keyboard) }
                                     .onSuccess { err -> if (err != null) logger.log("car apps: keyboard on car: $err") }
                             }, "Desktop-ime").start()
-                            showCarLauncher()
-                            // Pick up where the driver left off; the list stays underneath for Back.
+                            // Pick up where the driver left off, but inside the launcher's slot
+                            // rather than as a full-screen window on top of it.
                             val last = AppSettings.lastCarApp(context)
-                            if (last != null && AppSettings.openLastCarApp(context)) {
-                                main.postDelayed({ dev.caraalink.desktop.Desktop.launch(last) }, 600)
-                            }
+                            AppSettings.setRestoreLastCarApp(context, last != null && AppSettings.openLastCarApp(context))
+                        }
+                        // Coming back from Android Auto or a helper restart must never leave the
+                        // helper display empty: on a fresh display put the launcher on it. On an
+                        // existing one the driver's current screen (app or launcher) stays as is.
+                        if (fresh) {
+                            showCarLauncher()
                         }
                     },
                     onFailed = { why ->
@@ -801,9 +868,19 @@ class CarSession(
         override fun run() {
             if (released) return
             logStats()
+            if (display.mode == CarDisplay.Mode.DESKTOP && !display.desktopShellAlive()) {
+                val now = android.os.SystemClock.uptimeMillis()
+                if (now - lastDesktopRecoverAt > DESKTOP_RECOVER_MS) {
+                    lastDesktopRecoverAt = now
+                    logger.log("car apps: helper died -- restarting helper and launcher")
+                    startDesktop()
+                }
+            }
             watchdog.postDelayed(this, STATS_INTERVAL_MS)
         }
     }
+
+    private var lastDesktopRecoverAt = 0L
 
     /** If the encoder stalls, answer with an empty frame as CarbitLink does; replaying an old one jumps the picture back. */
     private fun scheduleStarvationCheck(stream: MirrorStream) {
@@ -893,6 +970,7 @@ class CarSession(
         private const val MAX_PULL_QUEUE = 2
         private const val ENCODER_STALL_MS = 200L
         private const val STATS_INTERVAL_MS = 5_000L
+        private const val DESKTOP_RECOVER_MS = 15_000L
         private const val REDRAW_MIN_INTERVAL_MS = 400L
         /** A frame queued longer than this means the car fell behind: skip ahead to a fresh keyframe. */
         private const val MAX_PUSH_LAG_MS = 150L

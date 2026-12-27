@@ -77,6 +77,18 @@ class AaSessionProbe(
         @Volatile
         var active: AaSessionProbe? = null
             private set
+
+        /** Worker doing the previous session's graceful ShutdownRequest teardown. */
+        @Volatile
+        private var lastStopThread: Thread? = null
+
+        /**
+         * Waits up to [timeoutMs] for the previous probe's graceful teardown so a fast reconnect
+         * does not race gearhead's single head-unit connection ("Already connected" / deaf server).
+         */
+        fun awaitPreviousStop(timeoutMs: Long = 6_000L) {
+            lastStopThread?.join(timeoutMs)
+        }
     }
 
     private val logger = DiagnosticLogger(context, "aa-session")
@@ -321,7 +333,7 @@ class AaSessionProbe(
         // must not block or throw if the channel's already unusable.
         // stop() is usually called on the main thread, where this socket write threw
         // NetworkOnMainThreadException, so the request never went out. Tear down on a worker.
-        Thread({
+        val stopper = Thread({
             var channel = ch
             if (channel == null) {
                 val deadline = System.currentTimeMillis() + STOP_HANDSHAKE_WAIT_MS
@@ -357,7 +369,9 @@ class AaSessionProbe(
             touchExecutor.shutdownNow()
             mediaExecutor.shutdownNow()
             audioExecutor.shutdownNow()
-        }, "AaSessionProbe-stop").apply { isDaemon = true }.start()
+        }, "AaSessionProbe-stop").apply { isDaemon = true }
+        lastStopThread = stopper
+        stopper.start()
     }
 
     /**

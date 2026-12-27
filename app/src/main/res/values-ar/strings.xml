@@ -205,10 +205,10 @@
 
     <!-- Diagnostics & FAQ -->
     <string name="settings_car_theme">ثيم شاشة العربية</string>
-    <string name="theme_militech">01 · Militech CP2077</string>
-    <string name="theme_arasaka">02 · Arasaka Tactical</string>
-    <string name="theme_netrunner">03 · Netrunner Terminal</string>
-    <string name="theme_synth">04 · Retro Synth 80s</string>
+    <string name="theme_militech">01 · Sage Green</string>
+    <string name="theme_arasaka">02 · Cobalt Blue</string>
+    <string name="theme_netrunner">03 · Warm Terracotta</string>
+    <string name="theme_synth">04 · Lavender (Expressive Violet)</string>
     <string name="settings_update">التحديث من GitHub</string>
     <string name="settings_update_current">المثبّت: %1$s</string>
     <string name="settings_update_checking">جاري فحص GitHub…</string>
@@ -262,4 +262,44 @@
     <string name="help_apps_a">التطبيقات بالشاشة الكاملة بتستخدم «تصحيح الأخطاء اللاسلكي» بتاع الموبايل (Wi‑Fi ADB). اقرن مرة واحدة من «الإعدادات → التطبيقات بالشاشة الكاملة»؛ وبعد ريستارت الموبايل شغّل «تصحيح الأخطاء اللاسلكي» تاني وجرّب «تطبيقات العربية».</string>
     <string name="car_navigation">الملاحة</string>
     <string name="car_now_playing">قيد التشغيل الآن</string>
+
+    <!-- Car launcher M3 Expressive -->
+    <string name="launcher_tab_overview">نظرة عامة</string>
+    <string name="launcher_tab_map">الخريطة</string>
+    <string name="launcher_tab_apps">القائمة</string>
+    <string name="launcher_tab_theme">الثيم</string>
+    <string name="launcher_no_track">ما في أغنية شغّالة</string>
+    <string name="launcher_media_source">Android Auto</string>
+    <string name="launcher_weather_loading">جاري التحميل…</string>
+    <string name="launcher_weather_no_perm">محتاج إذن الموقع</string>
+    <string name="launcher_weather_no_gps">بانتظار GPS</string>
+    <string name="launcher_weather_offline">ما في بيانات طقس</string>
+    <string name="launcher_feels">بيحس بـ %1$s°</string>
+    <string name="launcher_nav_inactive">افتح الملاحة من القائمة</string>
+    <string name="launcher_nav_no_route">ما في مسار</string>
+    <string name="launcher_nav_title">الملاحة</string>
+    <string name="launcher_nav_body">افتح تطبيق ملاحة لعرض المسار على شاشة العربية.</string>
+    <string name="launcher_open_apps">افتح التطبيقات</string>
+    <string name="launcher_back_overview">رجوع لنظرة عامة</string>
+    <string name="launcher_apps_title">تطبيقات العربية</string>
+    <string name="launcher_apps_subtitle">اضغط على تطبيق — الأول يفتح شمال والثاني جنبه.</string>
+    <string name="launcher_customize">تخصيص</string>
+    <string name="launcher_slot1">نافذة 1</string>
+    <string name="launcher_slot2">نافذة 2</string>
+    <string name="launcher_theme_title">تخصيص Material You (M3 Expressive)</string>
+    <string name="launcher_theme_subtitle">اختار لوحة ألوان ديناميكية ووضع تباين لليل أو النهار.</string>
+    <string name="launcher_mode_title">وضع الإضاءة</string>
+    <string name="launcher_mode_dark">ثيم غامق (ليل)</string>
+    <string name="launcher_mode_light">ثيم فاتح (نهار)</string>
+    <string name="launcher_palette_title">لوحة ديناميكية (Seed Color)</string>
+    <string name="launcher_both_busy_title">النافذتين مشغولتين</string>
+    <string name="launcher_both_busy_text">«%1$s» يفتح فين؟</string>
+    <string name="launcher_replace">بدل: %1$s</string>
+    <string name="launcher_no_apps">ما في تطبيقات</string>
+    <string name="launcher_apps_loading">جاري تحميل التطبيقات…</string>
+    <string name="launcher_unit_speed">كم/س</string>
+    <string name="launcher_unit_km">كم</string>
+    <string name="launcher_unit_m">م</string>
+    <string name="launcher_unit_min">د</string>
+    <string name="launcher_window_error">ما قدر يفتح النافذة</string>
 </resources>

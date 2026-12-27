@@ -84,7 +84,7 @@ private fun progress(context: Context, serverRunning: Boolean) = SetupProgress(
 )
 
 @Composable
-fun SetupScreen(onDone: () -> Unit) {
+fun SetupScreen(onDone: () -> Unit, onOpenSettings: () -> Unit) {
     val context = LocalContext.current
     var step by remember { mutableIntStateOf(progress(context, serverRunning = false).currentStep()) }
     var requested by rememberSaveable { mutableStateOf(false) }
@@ -112,7 +112,7 @@ fun SetupScreen(onDone: () -> Unit) {
 
     Surface(Modifier.fillMaxSize().dashGlow(Dash.GlowIdle), color = Color.Transparent, contentColor = Dash.Text) {
         Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState())) {
-            BrandBar()
+            DashTopBar(onOpenSettings)
             Column(Modifier.padding(horizontal = 24.dp)) {
                 Text(stringResource(R.string.setup_title), style = MaterialTheme.typography.headlineMedium)
                 Spacer(Modifier.height(4.dp))
@@ -148,6 +148,9 @@ fun SetupScreen(onDone: () -> Unit) {
                     }
                 }
                 StepCard(4, step, R.string.setup_car_title, R.string.setup_car_body, action = null)
+                TextButton(onClick = {
+                    context.startActivity(Intent(context, dev.caraalink.desktop.CarLauncherActivity::class.java))
+                }) { Text(stringResource(R.string.home_open_hud)) }
                 Spacer(Modifier.height(24.dp))
             }
         }

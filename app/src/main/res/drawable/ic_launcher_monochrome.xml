@@ -4,12 +4,20 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Monochrome Phone Outline -->
+    <!-- Display frame outline -->
+    <path
+        android:strokeColor="#000000"
+        android:strokeWidth="4"
+        android:strokeLineJoin="round"
+        android:pathData="M39,29 H69 A12,12 0 0 1 81,41 V67 A12,12 0 0 1 69,79 H39 A12,12 0 0 1 27,67 V41 A12,12 0 0 1 39,29 Z" />
+    <!-- App tiles -->
     <path
         android:fillColor="#000000"
-        android:pathData="M37,24 L55,24 A8,8 0 0,1 63,32 L63,43 L59,45 L59,35 A5,5 0 0,0 54,30 L38,30 A5,5 0 0,0 33,35 L33,73 A5,5 0 0,0 38,78 L54,78 A5,5 0 0,0 59,73 L59,66 L63,69 L63,76 A8,8 0 0,1 55,84 L37,84 A8,8 0 0,1 29,76 L29,32 A8,8 0 0,1 37,24 Z" />
-    <!-- Monochrome Navigation Arrow -->
+        android:pathData="M40.5,37 H47 A5.5,5.5 0 0 1 52.5,42.5 V65.5 A5.5,5.5 0 0 1 47,71 H40.5 A5.5,5.5 0 0 1 35,65.5 V42.5 A5.5,5.5 0 0 1 40.5,37 Z" />
     <path
         android:fillColor="#000000"
-        android:pathData="M51,54 L79,40 C81.2,38.9 83.4,41.1 82.3,43.3 L68.3,71.3 C67.2,73.5 64,73.2 63.3,70.8 L59.8,59.5 L48.5,56 C46.1,55.3 45.8,52.1 48,51 Z" />
+        android:pathData="M60.5,37 H67.5 A5.5,5.5 0 0 1 73,42.5 V47.5 A5.5,5.5 0 0 1 67.5,53 H60.5 A5.5,5.5 0 0 1 55,47.5 V42.5 A5.5,5.5 0 0 1 60.5,37 Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M60.5,57 H67.5 A5.5,5.5 0 0 1 73,62.5 V66 A5.5,5.5 0 0 1 67.5,71.5 H60.5 A5.5,5.5 0 0 1 55,66 V62.5 A5.5,5.5 0 0 1 60.5,57 Z" />
 </vector>

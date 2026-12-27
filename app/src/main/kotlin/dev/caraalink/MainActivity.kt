@@ -62,21 +62,27 @@ class MainActivity : ComponentActivity() {
             AaBridgeTheme {
                 var screen by rememberSaveable { mutableStateOf(firstScreen) }
                 var fromSettings by rememberSaveable { mutableStateOf(false) }
+                var fromSetup by rememberSaveable { mutableStateOf(false) }
                 var nearbyFrom by rememberSaveable { mutableStateOf(Screen.HOME) }
                 val back = {
                     screen = when {
                         screen == Screen.NEARBY -> nearbyFrom
                         fromSettings && (screen == Screen.HELP || screen == Screen.ABOUT || screen == Screen.DIAGNOSTICS) -> Screen.SETTINGS
+                        screen == Screen.SETTINGS && (!AppSettings.setupComplete(this) || fromSetup) -> Screen.SETUP
                         else -> Screen.HOME
                     }
-                    if (screen == Screen.HOME) fromSettings = false
+                    if (screen == Screen.HOME) { fromSettings = false; fromSetup = false }
+                    if (screen == Screen.SETUP) fromSetup = false
                 }
                 val openNearby = { from: Screen -> nearbyFrom = from; screen = Screen.NEARBY }
                 BackHandler(enabled = screen != Screen.HOME && screen != Screen.SETUP) { back() }
                 when (screen) {
-                    Screen.SETUP -> SetupScreen(onDone = { screen = Screen.HOME })
+                    Screen.SETUP -> SetupScreen(
+                        onDone = { fromSetup = false; screen = Screen.HOME },
+                        onOpenSettings = { fromSetup = true; screen = Screen.SETTINGS },
+                    )
                     Screen.HOME -> HomeScreen(
-                        onOpenSettings = { screen = Screen.SETTINGS },
+                        onOpenSettings = { fromSettings = false; fromSetup = false; screen = Screen.SETTINGS },
                         onOpenNearby = { openNearby(Screen.HOME) },
                     )
                     Screen.SETTINGS -> SettingsScreen(

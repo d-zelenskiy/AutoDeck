@@ -53,6 +53,11 @@ object AppSettings {
     fun openLastCarApp(context: Context): Boolean = prefs(context).getBoolean("car_open_last", true)
     fun setOpenLastCarApp(context: Context, value: Boolean) = prefs(context).edit().putBoolean("car_open_last", value).apply()
 
+    /** One-shot flag set by a fresh car session: the launcher reopens [lastCarApp] in a slot. */
+    fun restoreLastCarApp(context: Context): Boolean = prefs(context).getBoolean("car_restore_last", false)
+    fun setRestoreLastCarApp(context: Context, value: Boolean) =
+        prefs(context).edit().putBoolean("car_restore_last", value).apply()
+
     /** Keyboard on the car screen instead of the phone's. */
     fun carKeyboard(context: Context): Boolean = prefs(context).getBoolean("car_keyboard", true)
     fun setCarKeyboard(context: Context, value: Boolean) = prefs(context).edit().putBoolean("car_keyboard", value).apply()
@@ -61,10 +66,15 @@ object AppSettings {
     fun usedCarApps(context: Context): Boolean = prefs(context).getBoolean("car_apps_used", false)
     fun setUsedCarApps(context: Context) = prefs(context).edit().putBoolean("car_apps_used", true).apply()
 
-    /** Which cyberpunk HUD look the car launcher uses: 0 Militech, 1 Arasaka, 2 Netrunner, 3 Synth. */
+    /** Material You palette of the car launcher (0 Sage, 1 Cobalt, 2 Terracotta, 3 Violet). */
     fun carLauncherTheme(context: Context): Int = prefs(context).getInt("car_launcher_theme", 0).coerceIn(0, 3)
     fun setCarLauncherTheme(context: Context, value: Int) =
         prefs(context).edit().putInt("car_launcher_theme", value.coerceIn(0, 3)).apply()
+
+    /** True for the dark launcher scheme, false for the light one. */
+    fun carLauncherDark(context: Context): Boolean = prefs(context).getBoolean("car_launcher_dark", true)
+    fun setCarLauncherDark(context: Context, value: Boolean) =
+        prefs(context).edit().putBoolean("car_launcher_dark", value).apply()
 
     fun resolutionMode(context: Context): ResolutionMode =
         when (prefs(context).getString("video_resolution_mode", "auto")) {

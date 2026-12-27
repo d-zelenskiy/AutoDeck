@@ -30,7 +30,7 @@ Use **JDK 21** — Kadb 1.3.0 is compiled with Java 21 class files and JDK 17 fa
 ## Key files
 
 - `app/src/main/kotlin/dev/caraalink/link/CarSession.kt`
-  - `onCaptureConfig`: first car capture starts `startDesktop()` when `Desktop.status == READY`, otherwise `openAndroidAuto()`; `startDesktop()` onReady then starts `startAndroidAutoBackground()` (sequenced so the helper ADB launch and AA server restart don't run concurrently).`
+  - `onCaptureConfig`: the first car capture always starts `openAndroidAuto()` so the car shows the emulated Android Auto session (its UI and apps); the app launcher (`startDesktop()`) is an explicit mode reached from the car's status screen. `startDesktop()` onReady then starts `startAndroidAutoBackground()`.
   - `startAndroidAutoBackground()` starts `AaSessionProbe` without attaching the car display; `openAndroidAuto()` later calls `showAaSurface()` and attaches the video sink to the already-running session.
   - `startDesktop()` / `stopDesktop()` switch between app launcher and Android Auto. If AA is currently on screen, `startDesktop()` keeps its presentation up until `showDesktop` takes over so the background AA probe is not stopped by an intermediate STATUS mode.
 - `app/src/main/kotlin/dev/caraalink/aa/AaSessionProbe.kt`
@@ -59,6 +59,15 @@ Use **JDK 21** — Kadb 1.3.0 is compiled with Java 21 class files and JDK 17 fa
 - `AaPreviewActivity` holds `FLAG_KEEP_SCREEN_ON`; otherwise the phone's ~30s screen timeout ends the AA session and the reconnect can wedge the server.
 - `DirectAdb.runShellCommand(context, command, { log })` — the log lambda is the 3rd positional argument, not trailing because `socketTimeoutMs` is last.
 - When launching adb shell commands from background, remember AA settings is opened on top of the app; send `input keyevent 4` to return to the previous screen/app where appropriate.
+
+## Subagents
+
+The VoltAgent `awesome-claude-code-subagents` collection is installed locally for both agent runtimes:
+
+- **OpenCode**: `~/.config/opencode/agents/*.md` — 172 converted agents, `mode: subagent`, OpenCode V2 frontmatter (`description`, `permissions` mapped from the original Claude `tools`). Model is intentionally omitted so subagents inherit the parent session model. OpenCode loads them globally; no restart is needed (`/reload` forces a full reload).
+- **Claude Code**: `~/.claude/agents/*.md` — the original 173 files from the upstream repository.
+
+Use them by asking the primary agent to run a compatible subagent, e.g. `code-reviewer`, `frontend-developer`, `backend-developer`, `ui-designer`, `debugger`, `test-automator`, `android-*`/`kotlin-*` specialists where present. Subagents can be launched in the background and in parallel: the primary agent keeps working on other tasks and receives each subagent's result when it finishes. Read-only/reviewer agents keep their original tool restrictions via OpenCode permissions.
 
 ## Conventions
 

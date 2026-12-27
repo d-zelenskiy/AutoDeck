@@ -169,10 +169,10 @@ object DirectAdb {
         val pkg = context.packageName
         val cmd = "CLASSPATH='$apk' /system/bin/setsid /system/bin/nohup /system/bin/app_process /system/bin " +
             "--nice-name=$pkg:cardisplay ${ShellMain::class.java.name} $pkg " +
-            "</dev/null >$HELPER_LOG 2>&1 & echo AUTOBRIDGE_DISPATCHED"
+            "</dev/null >$HELPER_LOG 2>&1 & echo AUTODECK_DISPATCHED"
         return try {
             val result = shell(context, "127.0.0.1", port, cmd, connectTimeoutMs = 3_000, socketTimeoutMs = 12_000)
-            val ok = result.exitCode == 0 && result.output.contains("AUTOBRIDGE_DISPATCHED")
+            val ok = result.exitCode == 0 && result.output.contains("AUTODECK_DISPATCHED")
             log("direct adb: helper launch ${if (ok) "dispatched" else "not confirmed"} (exit ${result.exitCode})")
             if (ok) {
                 markPaired(context)

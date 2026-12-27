@@ -252,10 +252,10 @@
 
     <!-- Diagnostics & FAQ -->
     <string name="settings_car_theme">Car screen theme</string>
-    <string name="theme_militech">01 · Militech CP2077</string>
-    <string name="theme_arasaka">02 · Arasaka Tactical</string>
-    <string name="theme_netrunner">03 · Netrunner Terminal</string>
-    <string name="theme_synth">04 · Retro Synth 80s</string>
+    <string name="theme_militech">01 · Sage Green</string>
+    <string name="theme_arasaka">02 · Cobalt Blue</string>
+    <string name="theme_netrunner">03 · Warm Terracotta</string>
+    <string name="theme_synth">04 · Lavender (Expressive Violet)</string>
     <string name="settings_update">Update from GitHub</string>
     <string name="settings_update_current">Installed: %1$s</string>
     <string name="settings_update_checking">Checking GitHub…</string>
@@ -308,4 +308,44 @@
     <string name="help_apps_a">Full-screen apps use the phone\'s own Wireless debugging (Wi‑Fi ADB). Pair once in Settings → Full-screen apps; after a phone restart turn Wireless debugging on again, then try Car apps.</string>
     <string name="car_navigation">Navigation</string>
     <string name="car_now_playing">Now playing</string>
+
+    <!-- Car launcher M3 Expressive -->
+    <string name="launcher_tab_overview">Overview</string>
+    <string name="launcher_tab_map">Map</string>
+    <string name="launcher_tab_apps">Apps</string>
+    <string name="launcher_tab_theme">Theme</string>
+    <string name="launcher_no_track">No active track</string>
+    <string name="launcher_media_source">Android Auto</string>
+    <string name="launcher_weather_loading">Loading…</string>
+    <string name="launcher_weather_no_perm">Location permission needed</string>
+    <string name="launcher_weather_no_gps">Waiting for GPS</string>
+    <string name="launcher_weather_offline">No weather data</string>
+    <string name="launcher_feels">Feels like %1$s°</string>
+    <string name="launcher_nav_inactive">Open navigation from Apps</string>
+    <string name="launcher_nav_no_route">No route</string>
+    <string name="launcher_nav_title">Navigation</string>
+    <string name="launcher_nav_body">Open a navigation app to show the route on the car screen.</string>
+    <string name="launcher_open_apps">Open apps</string>
+    <string name="launcher_back_overview">Back to overview</string>
+    <string name="launcher_apps_title">Car apps</string>
+    <string name="launcher_apps_subtitle">Tap an app — the first opens on the left, the second next to it.</string>
+    <string name="launcher_customize">Customize</string>
+    <string name="launcher_slot1">Window 1</string>
+    <string name="launcher_slot2">Window 2</string>
+    <string name="launcher_theme_title">Material You personalization (M3 Expressive)</string>
+    <string name="launcher_theme_subtitle">Choose a dynamic color palette and contrast mode for day or night driving.</string>
+    <string name="launcher_mode_title">Lighting mode</string>
+    <string name="launcher_mode_dark">Dark theme (Night)</string>
+    <string name="launcher_mode_light">Light theme (Day)</string>
+    <string name="launcher_palette_title">Dynamic palette (Seed Color)</string>
+    <string name="launcher_both_busy_title">Both windows are busy</string>
+    <string name="launcher_both_busy_text">Where should «%1$s» open?</string>
+    <string name="launcher_replace">Replace: %1$s</string>
+    <string name="launcher_no_apps">No apps</string>
+    <string name="launcher_apps_loading">Loading apps…</string>
+    <string name="launcher_unit_speed">km/h</string>
+    <string name="launcher_unit_km">km</string>
+    <string name="launcher_unit_m">m</string>
+    <string name="launcher_unit_min">min</string>
+    <string name="launcher_window_error">Couldn\'t open the window</string>
 </resources>

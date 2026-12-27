@@ -186,6 +186,9 @@ class CarDisplay(
         }
     }
 
+    /** False once the helper process behind the car-apps display has died. */
+    fun desktopShellAlive(): Boolean = desktopShell?.asBinder()?.isBinderAlive == true
+
     /** Ends car apps for good (session over): the helper's display and its apps close. */
     private fun releaseDesktop() {
         val shell = desktopShell ?: return

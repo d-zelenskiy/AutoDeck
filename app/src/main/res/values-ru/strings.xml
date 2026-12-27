@@ -249,10 +249,10 @@
 
     <!-- Diagnostics & FAQ -->
     <string name="settings_car_theme">Тема экрана автомобиля</string>
-    <string name="theme_militech">01 · Militech CP2077</string>
-    <string name="theme_arasaka">02 · Arasaka Tactical</string>
-    <string name="theme_netrunner">03 · Netrunner Terminal</string>
-    <string name="theme_synth">04 · Retro Synth 80s</string>
+    <string name="theme_militech">01 · Шалфей (Sage Green)</string>
+    <string name="theme_arasaka">02 · Океан (Cobalt Blue)</string>
+    <string name="theme_netrunner">03 · Янтарь (Warm Terracotta)</string>
+    <string name="theme_synth">04 · Лаванда (Expressive Violet)</string>
     <string name="settings_update">Обновление через GitHub</string>
     <string name="settings_update_current">Установлена версия %1$s</string>
     <string name="settings_update_checking">Проверяем GitHub…</string>
@@ -305,4 +305,44 @@
     <string name="help_apps_a">Полноэкранные приложения используют «Отладку по Wi‑Fi» самого телефона (Wi‑Fi ADB). Подключите один раз в «Настройки → Полноэкранные приложения»; после перезагрузки включите «Отладку по Wi‑Fi» снова и попробуйте «Приложения авто».</string>
     <string name="car_navigation">Навигация</string>
     <string name="car_now_playing">Сейчас играет</string>
+
+    <!-- Car launcher M3 Expressive -->
+    <string name="launcher_tab_overview">Обзор</string>
+    <string name="launcher_tab_map">Карта</string>
+    <string name="launcher_tab_apps">Меню</string>
+    <string name="launcher_tab_theme">Тема</string>
+    <string name="launcher_no_track">Нет активного трека</string>
+    <string name="launcher_media_source">Android Auto</string>
+    <string name="launcher_weather_loading">Загрузка…</string>
+    <string name="launcher_weather_no_perm">Нет доступа к геолокации</string>
+    <string name="launcher_weather_no_gps">Ожидание GPS</string>
+    <string name="launcher_weather_offline">Нет данных о погоде</string>
+    <string name="launcher_feels">Ощущ. %1$s°</string>
+    <string name="launcher_nav_inactive">Откройте навигатор в Меню</string>
+    <string name="launcher_nav_no_route">Нет маршрута</string>
+    <string name="launcher_nav_title">Навигация</string>
+    <string name="launcher_nav_body">Откройте навигатор, чтобы вести маршрут на экране автомобиля.</string>
+    <string name="launcher_open_apps">Открыть приложения</string>
+    <string name="launcher_back_overview">Вернуться на обзор</string>
+    <string name="launcher_apps_title">Приложения автомобиля</string>
+    <string name="launcher_apps_subtitle">Нажмите на приложение — первое откроется слева, второе рядом.</string>
+    <string name="launcher_customize">Настроить</string>
+    <string name="launcher_slot1">Окно 1</string>
+    <string name="launcher_slot2">Окно 2</string>
+    <string name="launcher_theme_title">Персонализация Material You (M3 Expressive)</string>
+    <string name="launcher_theme_subtitle">Выберите динамическую цветовую палитру и режим контраста для дневного или ночного вождения.</string>
+    <string name="launcher_mode_title">Режим освещения</string>
+    <string name="launcher_mode_dark">Тёмная тема (Ночь)</string>
+    <string name="launcher_mode_light">Светлая тема (День)</string>
+    <string name="launcher_palette_title">Динамическая палитра (Seed Color)</string>
+    <string name="launcher_both_busy_title">Оба окна заняты</string>
+    <string name="launcher_both_busy_text">Куда открыть «%1$s»?</string>
+    <string name="launcher_replace">Вместо: %1$s</string>
+    <string name="launcher_no_apps">Нет приложений</string>
+    <string name="launcher_apps_loading">Загрузка приложений…</string>
+    <string name="launcher_unit_speed">км/ч</string>
+    <string name="launcher_unit_km">км</string>
+    <string name="launcher_unit_m">м</string>
+    <string name="launcher_unit_min">мин</string>
+    <string name="launcher_window_error">Не удалось открыть окно</string>
 </resources>

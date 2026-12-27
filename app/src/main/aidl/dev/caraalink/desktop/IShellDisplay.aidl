@@ -9,7 +9,7 @@ interface IShellDisplay {
     int create(in Surface surface, int width, int height, int dpi) = 1;
     void resize(int width, int height, int dpi) = 2;
     void setSurface(in Surface surface) = 3;
-    /** Removes the display; apps on it close. */
+    /** Removes the display and any embedded app windows; apps on them close. */
     void release() = 4;
     /** Opens "package/class" on the display; returns null, or what went wrong. */
     String start(String component) = 5;
@@ -18,14 +18,17 @@ interface IShellDisplay {
     oneway void key(int keyCode) = 7;
     /** Keyboard on this display (true) or on the phone (false); returns null, or what went wrong. */
     String setImeLocal(boolean local) = 8;
-    /** Creates a second display rendered into [surface] for the HUD's embedded app window. */
+    /** Opens an embedded window display; several may exist at once. */
     int createWindow(in Surface surface, int width, int height, int dpi) = 9;
     void resizeWindow(int displayId, int width, int height, int dpi) = 10;
     /** Opens "package/class" on the embedded window display; returns null, or what went wrong. */
     String startWindow(int displayId, String component) = 11;
     oneway void touchWindow(int displayId, int action, float x, float y) = 12;
     oneway void keyWindow(int displayId, int keyCode) = 13;
+    /** Releases one embedded window display; a negative id releases all of them. */
     void releaseWindow(int displayId) = 14;
+    /** Rebinds an embedded window display to a new surface; null detaches it, the display keeps running. */
+    void setWindowSurface(int displayId, in Surface surface) = 15;
     /** Shizuku's own code for ending the helper process. */
     void destroy() = 16777114;
 }
