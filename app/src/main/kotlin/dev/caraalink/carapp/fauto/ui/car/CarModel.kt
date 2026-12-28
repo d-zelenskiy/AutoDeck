@@ -3,6 +3,7 @@ package dev.caraalink.carapp.fauto.ui.car
 import android.graphics.Bitmap
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -67,6 +68,10 @@ class CarNotice(
     val timeMs: Long = System.currentTimeMillis(),
     /** A message from a contact: its text is hidden while driving, like in the messaging screens. */
     val message: Boolean = false,
+    /** The app that posted the notification (shown in the notification centre). */
+    val sourceLabel: String = "",
+    /** The source app's icon (badge on the home card, source bar in the notification centre). */
+    val sourceIcon: Bitmap? = null,
 )
 
 /** Head-unit geometry: the drawable area inside the video margins, and the rail side. */
@@ -120,6 +125,12 @@ class CarUiState {
     val recentAppIds = mutableStateListOf<String>()
     /** The voice assistant showing as a bar over the screen (an app entry id), or null. */
     var assistantAppId by mutableStateOf<String?>(null)
+    /** Phone-only assistant: the in-car voice panel is showing over the screen. */
+    var assistantVoice by mutableStateOf(false)
+    /** Package of the phone-only assistant the voice panel is for, or null. */
+    var assistantVoicePackage by mutableStateOf<String?>(null)
+    /** Bumped on each assistant button press so the voice panel starts a fresh listening session. */
+    var assistantVoiceSession by mutableIntStateOf(0)
     /** Turn-by-turn from a navigation app running on the phone (Google Maps, Waze…). */
     var phoneGuidance by mutableStateOf<PhoneGuidance?>(null)
     /** Right-hand drive: the rail goes to the right, next to the driver. */

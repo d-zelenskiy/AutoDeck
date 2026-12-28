@@ -243,7 +243,6 @@ private class CarSettingsState(settings: Settings) {
     var theme by mutableStateOf(settings.carTheme)
     var rail by mutableStateOf(railChoiceValue(settings))
     var style by mutableStateOf(settings.carStyle)
-    var layout by mutableStateOf(settings.carLayout)
     var banners by mutableStateOf(settings.messageBanners)
     var aloud by mutableStateOf(settings.readMessagesAloud)
     var audio by mutableStateOf(settings.carAudio)
@@ -302,7 +301,7 @@ private val GRID_SECTIONS = listOf(
 
 private fun sectionVisible(category: SettingsCategory, caps: CarSettingsCaps): Boolean = when (category) {
     SettingsCategory.DISPLAY -> caps.dayNight || caps.railChoice != RailChoice.NONE || caps.darkBar
-    SettingsCategory.THEME -> caps.colorStyle || caps.layout || caps.icons
+    SettingsCategory.THEME -> caps.colorStyle || caps.icons
     else -> true
 }
 
@@ -453,7 +452,7 @@ private fun DuskCategoryChip(category: SettingsCategory, selected: Boolean, chro
 
 /** A settings card: overline title, intrinsic height, padding 16–20dp by its own width. */
 @Composable
-private fun CarSettingCard(
+internal fun CarSettingCard(
     title: String? = null,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
@@ -488,7 +487,7 @@ private fun CarSettingCard(
 
 /** Supporting prose: wraps fully, never ellipsized. */
 @Composable
-private fun SupportingText(text: String, chrome: CarSettingsChrome, modifier: Modifier = Modifier) {
+internal fun SupportingText(text: String, chrome: CarSettingsChrome, modifier: Modifier = Modifier) {
     Text(
         text,
         color = chrome.muted,
@@ -507,6 +506,7 @@ internal fun SettingPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     leading: (@Composable () -> Unit)? = null,
+    allowWrap: Boolean = false,
 ) {
     val chrome = LocalCarSettingsChrome.current
     val shape = RoundedCornerShape(percent = 50)
@@ -538,8 +538,8 @@ internal fun SettingPill(
             lineHeight = 22.sp,
             fontWeight = FontWeight.SemiBold,
             color = fg,
-            maxLines = 1,
-            softWrap = false,
+            maxLines = if (allowWrap) 2 else 1,
+            softWrap = allowWrap,
             overflow = TextOverflow.Ellipsis,
         )
     }
@@ -699,28 +699,13 @@ private fun SectionCards(
             }
         }
         SettingsCategory.THEME -> {
-            if (caps.colorStyle || caps.layout) {
+            if (caps.colorStyle) {
                 CarSettingCard(title = stringResource(R.string.setup_category_theme)) {
-                    if (caps.colorStyle) {
-                        CarChoice(
-                            title = stringResource(R.string.setup_choice_style),
-                            options = CAR_STYLES.map { (value, labelRes) -> value to stringResource(labelRes) },
-                            selected = state.style,
-                        ) { state.style = it; settings.carStyle = it }
-                    }
-                    if (caps.layout) {
-                        CarChoice(
-                            title = stringResource(R.string.setup_choice_layout),
-                            options = listOf(
-                                Settings.LAYOUT_CLASSIC to stringResource(R.string.setup_layout_classic),
-                                Settings.LAYOUT_DUSK to stringResource(R.string.setup_layout_dusk),
-                                Settings.LAYOUT_CARPLAY to stringResource(R.string.setup_layout_carplay),
-                                Settings.LAYOUT_STRADA to stringResource(R.string.setup_layout_strada),
-                                Settings.LAYOUT_COCKPIT to stringResource(R.string.setup_layout_cockpit),
-                            ),
-                            selected = state.layout,
-                        ) { state.layout = it; settings.carLayout = it }
-                    }
+                    CarChoice(
+                        title = stringResource(R.string.setup_choice_style),
+                        options = CAR_STYLES.map { (value, labelRes) -> value to stringResource(labelRes) },
+                        selected = state.style,
+                    ) { state.style = it; settings.carStyle = it }
                 }
             }
             if (caps.icons) {
@@ -760,6 +745,7 @@ private fun SectionCards(
                     checked = state.audio,
                 ) { state.audio = it; settings.carAudio = it }
             }
+            TtsSoundSettingsSection(settings)
         }
         SettingsCategory.DRIVING -> {
             CarSettingCard(title = stringResource(R.string.setup_category_driving)) {
@@ -904,7 +890,6 @@ private fun HomeNavChoice(settings: Settings, runtime: CarRuntime, chrome: CarSe
 
 @Composable
 private fun homeNavLabel(app: CarAppEntry): String = when (app.packageName) {
-    "com.google.android.apps.maps" -> stringResource(R.string.setup_home_map_google)
     "ru.yandex.yandexmaps" -> stringResource(R.string.setup_home_map_yandex)
     else -> app.label
 }

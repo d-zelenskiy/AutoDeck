@@ -25,6 +25,9 @@ interface TemplateHost {
     /** The app's label, for headers that use Action.APP_ICON. */
     val appLabel: String
 
+    /** Dashboard map-card compact rendering (default false: fullscreen templates untouched). */
+    val compact: Boolean get() = false
+
     /** Max items for a content type (ConstraintManager.CONTENT_LIMIT_TYPE_*). */
     fun contentLimit(type: Int): Int
 

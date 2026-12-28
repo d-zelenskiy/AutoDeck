@@ -282,6 +282,7 @@ private fun CockpitDashboard(
 private fun CockpitNowPlaying(state: CarUiState, actions: CarActions, modifier: Modifier) {
     val np = state.nowPlaying
     val media = state.app(np?.appId ?: state.activeMediaAppId)
+    val progress = rememberAnimatedPlaybackFraction(np?.takeIf { it.durationMs > 0 })
     CoCard(modifier) {
         Column(Modifier.fillMaxSize().padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(stringResource(R.string.dash_now_playing), style = MaterialTheme.typography.labelLarge, color = Co.muted, fontWeight = FontWeight.Black)
@@ -301,7 +302,7 @@ private fun CockpitNowPlaying(state: CarUiState, actions: CarActions, modifier: 
             Spacer(Modifier.height(16.dp))
             if (np != null && np.durationMs > 0) {
                 LinearProgressIndicator(
-                    progress = { (np.positionMs.toFloat() / np.durationMs).coerceIn(0f, 1f) },
+                    progress = { progress },
                     modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
                     color = Co.accent, trackColor = Co.tile,
                 )

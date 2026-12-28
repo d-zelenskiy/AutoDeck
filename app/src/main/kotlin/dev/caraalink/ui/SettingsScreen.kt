@@ -86,6 +86,7 @@ fun SettingsScreen(onBack: () -> Unit, onHelp: () -> Unit, onAbout: () -> Unit, 
                         CarAppsRow()
                         ThemeRow()
                         TouchControlRow()
+                        AssistantRow()
                     }
                 }
                 item {
@@ -403,9 +404,84 @@ private fun TouchControlRow() {
         supporting = stringResource(R.string.settings_mirror_touch_sub),
         chip = stringResource(if (enabled) R.string.settings_on else R.string.settings_off),
         chipTone = if (enabled) DashChipTone.OK else DashChipTone.NEUTRAL,
-        showDivider = false,
+        showDivider = true,
         onClick = { dev.caraalink.ui.openTouchControlSettings(context) },
     )
+}
+
+/** Voice assistant the car's steering-wheel voice button and rail mic open. */
+@Composable
+private fun AssistantRow() {
+    val context = LocalContext.current
+    val settings = remember(context) { dev.caraalink.carapp.fauto.Settings(context) }
+    var selected by remember { mutableStateOf(settings.assistantPackage) }
+    var show by remember { mutableStateOf(false) }
+    var assistants by remember { mutableStateOf<List<dev.caraalink.carapp.fauto.host.AssistantApp>?>(null) }
+    var phoneDefault by remember { mutableStateOf<String?>(null) }
+    var phoneDefaultLabel by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val carApps = dev.caraalink.carapp.CarAppCatalog.query(context)
+            val list = dev.caraalink.carapp.fauto.host.Assistants.query(context, carApps)
+            val defPkg = dev.caraalink.carapp.fauto.host.Assistants.phoneDefault(context)
+            val defLabel = defPkg?.let { dev.caraalink.carapp.fauto.host.Assistants.label(context, it) ?: it }
+            Triple(list, defPkg, defLabel)
+        }
+        assistants = loaded.first
+        phoneDefault = loaded.second
+        phoneDefaultLabel = loaded.third
+    }
+    val sameAsPhoneLabel = stringResource(R.string.assistant_same_as_phone)
+    val noDefaultLabel = stringResource(R.string.assistant_no_default)
+    val hasCarAppSubtitle = stringResource(R.string.assistant_has_car_app_subtitle)
+    val onPhoneSubtitle = stringResource(R.string.assistant_opens_on_phone)
+    val supporting = when {
+        selected == null -> if (phoneDefault != null) {
+            phoneDefaultLabel?.let { "$sameAsPhoneLabel · $it" } ?: sameAsPhoneLabel
+        } else noDefaultLabel
+        else -> selected?.let { pkg ->
+            assistants?.firstOrNull { it.packageName == pkg }?.label
+                ?: dev.caraalink.carapp.fauto.host.Assistants.label(context, pkg)
+                ?: pkg
+        } ?: noDefaultLabel
+    }
+    DashSettingRow(
+        icon = painterResource(R.drawable.ic_arctic_voice_access),
+        title = stringResource(R.string.assistant_settings_title),
+        supporting = supporting,
+        showDivider = false,
+        onClick = { show = true },
+    )
+    if (show) {
+        val options: List<DashChoice<String?>> = buildList {
+            add(
+                DashChoice<String?>(
+                    value = null,
+                    label = if (phoneDefault != null) sameAsPhoneLabel else noDefaultLabel,
+                    supporting = phoneDefaultLabel,
+                ),
+            )
+            assistants.orEmpty().forEach { app ->
+                add(
+                    DashChoice<String?>(
+                        value = app.packageName,
+                        label = app.label,
+                        supporting = if (app.hasCarApp) hasCarAppSubtitle else onPhoneSubtitle,
+                    ),
+                )
+            }
+        }
+        DashChoiceDialog(
+            title = stringResource(R.string.assistant_settings_title),
+            options = options,
+            selected = selected,
+            onSelect = { pkg ->
+                settings.assistantPackage = pkg
+                selected = pkg
+            },
+            onDismiss = { show = false },
+        )
+    }
 }
 
 @Composable

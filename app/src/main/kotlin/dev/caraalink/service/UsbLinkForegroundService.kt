@@ -100,13 +100,28 @@ class UsbLinkForegroundService : Service() {
     private var wirelessTimeout: Runnable? = null
     private var reconnectUntil = 0L
 
-    private val stateListener: (ConnectionSnapshot) -> Unit = {
-        updateNotification(it)
+    private var stateListenerRegistered = false
+
+    private fun attachStateListener() {
+        if (stateListenerRegistered) return
+        ConnectionStateHolder.addListener(stateListener)
+        stateListenerRegistered = true
+    }
+
+    private fun detachStateListener() {
+        if (!stateListenerRegistered) return
+        stateListenerRegistered = false
+        ConnectionStateHolder.removeListener(stateListener)
+    }
+
+    private val stateListener: (ConnectionSnapshot) -> Unit = stateListener@{ snapshot ->
+        if (!stateListenerRegistered) return@stateListener
+        updateNotification(snapshot)
         // A reconnect that streams again refills the budget; a dead link never streams, so it still gives up.
-        if (it.phase == ConnectionPhase.STREAMING && it.link == CarLink.WIRELESS && it.wireless != WirelessPhase.IDLE) {
+        if (snapshot.phase == ConnectionPhase.STREAMING && snapshot.link == CarLink.WIRELESS && snapshot.wireless != WirelessPhase.IDLE) {
             handler.post { onWirelessStreaming() }
         }
-        if (it.phase == ConnectionPhase.STREAMING) {
+        if (snapshot.phase == ConnectionPhase.STREAMING) {
             handler.post { transportReconnectAttempts = 0 }
             AppSettings.setCarConnectedOnce(this)
         }
@@ -128,7 +143,10 @@ class UsbLinkForegroundService : Service() {
     /** Physical USB unplug (or transport gone with no accessory): tear the cable session down quietly. */
     private fun handleUsbDetached() {
         val linkBefore = ConnectionStateHolder.snapshot.link
-        if (linkBefore != CarLink.CABLE) {
+        // A quiet-period/reconnect wait can be pending before the link ever became CABLE.
+        val cablePending = pendingAccessory != null || transportReconnectRunnable != null ||
+            (session != null && linkBefore != CarLink.WIRELESS)
+        if (linkBefore != CarLink.CABLE && !cablePending) {
             Log.i(TAG, "USB detach ignored: link=$linkBefore")
             return
         }
@@ -183,6 +201,16 @@ class UsbLinkForegroundService : Service() {
             return
         }
         Log.i(TAG, "USB_ACCESSORY_DETACHED -- stopping in 30s unless reattached")
+        if (linkBefore != CarLink.CABLE) {
+            // Still waiting for the cable session to come up (quiet period / reconnect): nothing
+            // is live to keep through the 30s grace, and the pending runnables were just cancelled.
+            // Keep sessionSilencedMedia from the session's own release so stopMediaPlayback
+            // doesn't silence a second time, and stop right away.
+            Log.i(TAG, "USB_ACCESSORY_DETACHED -- no cable session yet, stopping now")
+            stopping = true
+            stopSelfCleanly()
+            return
+        }
         // The delayed stop runs later; media may play meanwhile, so don't let the just-released
         // session's dedup flag suppress the final stop-media in cleanUp()/onDestroy().
         sessionSilencedMedia = false
@@ -198,7 +226,7 @@ class UsbLinkForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        ConnectionStateHolder.addListener(stateListener)
+        attachStateListener()
         val filter = IntentFilter(UsbManager.ACTION_USB_ACCESSORY_DETACHED)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(detachReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -211,6 +239,8 @@ class UsbLinkForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Log.i(TAG, "onStartCommand: action=${intent?.action}")
+        // A fresh START can arrive on this same instance after cleanUp() removed the listener.
+        if (intent?.action != ACTION_STOP) attachStateListener()
         when (intent?.action) {
             ACTION_START_SNIFFER -> handleStart(intent) { accessory -> beginSniffing(accessory) }
             ACTION_START_ADB_PROBE -> handleStart(intent) { accessory -> beginAdbProbe(accessory) }
@@ -245,6 +275,7 @@ class UsbLinkForegroundService : Service() {
             return
         }
         Log.i(TAG, "handleStart: ${intent.action} with accessory=${accessory.manufacturer}/${accessory.model}")
+        attachStateListener()
         pendingAccessory = accessory
         // The cable wins: drop any wireless search or pending hand-over before the cable session starts.
         autoSwitchPending = false
@@ -292,6 +323,8 @@ class UsbLinkForegroundService : Service() {
                     if (!stopping && !detaching && pendingAccessory === accessory &&
                         UsbAccessoryConnection.isHeadUnitAttached(this)) {
                         begin(accessory)
+                    } else if (!UsbAccessoryConnection.isHeadUnitAttached(this)) {
+                        stopSelfCleanly()
                     }
                 }
                 transportReconnectRunnable = runnable
@@ -390,7 +423,7 @@ class UsbLinkForegroundService : Service() {
         pendingAccessory = null
         stopping = true
         closeWireless(disconnect = true)
-        ConnectionStateHolder.removeListener(stateListener)
+        detachStateListener()
         if (session != null) recordQdCloseIfNeeded()
         val ended = session
         session = null
@@ -405,6 +438,8 @@ class UsbLinkForegroundService : Service() {
         sniffer?.stop()
         adbProbe?.stop()
         releaseWakeLock()
+        // Safety net if the notification was posted after stopForeground or the service was killed directly.
+        runCatching { getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID) }
         super.onDestroy()
     }
 
@@ -845,6 +880,8 @@ class UsbLinkForegroundService : Service() {
         adbProbe?.stop()
         adbProbe = null
         releaseWakeLock()
+        // Stop tracking state before leaving the foreground so a late update can't redraw the notification.
+        detachStateListener()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -895,6 +932,8 @@ class UsbLinkForegroundService : Service() {
     }
 
     private fun updateNotification(snapshot: ConnectionSnapshot) {
+        // Late/queued updates after cleanUp() detached the listener must not re-post the notification.
+        if (!stateListenerRegistered) return
         // Sharing ended (exit, unplug, stopped from the phone): later foreground starts mustn't claim it any more.
         if (wasMirroring && !snapshot.mirroring) mirrorGranted = false
         wasMirroring = snapshot.mirroring

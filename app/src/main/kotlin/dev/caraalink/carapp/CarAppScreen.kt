@@ -2,6 +2,7 @@ package dev.caraalink.carapp
 
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.car.app.model.Alert
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,7 +39,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,6 +50,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
 import dev.caraalink.R
@@ -75,7 +80,7 @@ fun CarAppScreen(conn: CarAppConnection, runtime: CarAppUiHost, modifier: Modifi
         runtime.acquireVisible(conn)
         onDispose { runtime.releaseVisible(conn) }
     }
-    val host = remember(conn) { ConnectionTemplateHost(conn, runtime) }
+    val host = remember(conn, compact) { ConnectionTemplateHost(conn, runtime, compact) }
     Box(modifier) {
         val template = conn.template
         // The map surface outlives template changes: recreating it with each new template (as a
@@ -136,28 +141,58 @@ private fun AlertCard(alert: Alert, conn: CarAppConnection, host: TemplateHost, 
             conn.dismissAlert()
         }
     }
+    val compact = host.compact
+    val radius = if (compact) 20.dp else 28.dp
+    val cardModifier = if (compact) {
+        modifier.padding(8.dp).fillMaxWidth()
+    } else {
+        modifier.padding(16.dp).widthIn(max = 640.dp).fillMaxWidth()
+    }
     Column(
-        modifier.padding(16.dp).widthIn(max = 640.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest).padding(20.dp),
+        cardModifier.clip(RoundedCornerShape(radius))
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .padding(if (compact) 12.dp else 20.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            alert.icon?.let { icon -> host.loadIcon(icon, 96)?.let { Image(it, null, Modifier.size(48.dp)); Spacer(Modifier.width(16.dp)) } }
+            alert.icon?.let { icon ->
+                host.loadIcon(icon, if (compact) 64 else 96)?.let {
+                    Image(it, null, Modifier.size(if (compact) 32.dp else 48.dp))
+                    Spacer(Modifier.width(if (compact) 8.dp else 16.dp))
+                }
+            }
             Column(Modifier.weight(1f)) {
-                Text(alert.title.toString(), style = MaterialTheme.typography.titleMedium)
-                alert.subtitle?.let { Text(it.toString(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Text(
+                    alert.title.toString(),
+                    style = if (compact) MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, lineHeight = 20.sp)
+                    else MaterialTheme.typography.titleMedium,
+                )
+                alert.subtitle?.let {
+                    Text(
+                        it.toString(),
+                        style = if (compact) MaterialTheme.typography.bodySmall.copy(fontSize = 14.sp, lineHeight = 18.sp)
+                        else MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
         if (alert.actions.isNotEmpty()) {
-            Spacer(Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Spacer(Modifier.height(if (compact) 8.dp else 16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)) {
                 alert.actions.forEach { action ->
                     Text(
-                        action.title?.toString() ?: stringResource(R.string.common_ok), style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.secondaryContainer)
+                        action.title?.toString() ?: stringResource(R.string.common_ok),
+                        style = if (compact) MaterialTheme.typography.labelMedium.copy(fontSize = 14.sp, lineHeight = 18.sp)
+                        else MaterialTheme.typography.labelLarge,
+                        modifier = Modifier
+                            .then(if (compact) Modifier.heightIn(min = 48.dp) else Modifier)
+                            .clip(RoundedCornerShape(if (compact) 24.dp else 28.dp))
+                            .background(MaterialTheme.colorScheme.secondaryContainer)
                             .clickable {
                                 runCatching { action.onClickDelegate?.sendClick(host.done) }
                                 conn.dismissAlert()
-                            }.padding(horizontal = 28.dp, vertical = 16.dp),
+                            }
+                            .padding(horizontal = if (compact) 18.dp else 28.dp, vertical = if (compact) 12.dp else 16.dp),
                     )
                 }
             }
@@ -175,12 +210,29 @@ fun CarAppClusterScreen(conn: CarAppConnection, runtime: CarAppUiHost, modifier:
         runtime.acquireVisible(conn)
         onDispose { runtime.releaseVisible(conn) }
     }
-    val host = remember(conn) { ConnectionTemplateHost(conn, runtime) }
+    val host = remember(conn) { ConnectionTemplateHost(conn, runtime, compact = false) }
     Box(modifier) { host.MapSurface(Modifier.fillMaxSize()) }
 }
 
+/** Latest SurfaceView characteristics, so a dpi change can re-announce the existing surface. */
+private class SurfaceTracker {
+    var surface: Surface? = null
+    var width: Int = 0
+    var height: Int = 0
+
+    fun clear() {
+        surface = null
+        width = 0
+        height = 0
+    }
+}
+
 /** Bridges the renderer to one app connection. */
-private class ConnectionTemplateHost(val conn: CarAppConnection, val runtime: CarAppUiHost) : TemplateHost {
+private class ConnectionTemplateHost(
+    val conn: CarAppConnection,
+    val runtime: CarAppUiHost,
+    override val compact: Boolean = false,
+) : TemplateHost {
     override val driving: Boolean get() = runtime.driving
     override val night: Boolean get() = runtime.night
     override val appLabel: String get() = conn.info.label
@@ -201,7 +253,8 @@ private class ConnectionTemplateHost(val conn: CarAppConnection, val runtime: Ca
     @Composable
     override fun MapSurface(modifier: Modifier) {
         val owner = remember { Any() }
-        val dpi = runtime.densityDpi
+        val currentRuntime by rememberUpdatedState(runtime)
+        val tracked = remember { SurfaceTracker() }
         AndroidView(
             modifier = modifier,
             factory = { ctx ->
@@ -209,14 +262,31 @@ private class ConnectionTemplateHost(val conn: CarAppConnection, val runtime: Ca
                     holder.addCallback(object : SurfaceHolder.Callback {
                         override fun surfaceCreated(holder: SurfaceHolder) = Unit
                         override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                            conn.surfaceAvailable(owner, holder.surface, width, height, dpi)
+                            tracked.surface = holder.surface
+                            tracked.width = width
+                            tracked.height = height
+                            conn.surfaceAvailable(owner, holder.surface, width, height, currentRuntime.densityDpi)
                         }
-                        override fun surfaceDestroyed(holder: SurfaceHolder) = conn.surfaceDestroyed(owner)
+                        override fun surfaceDestroyed(holder: SurfaceHolder) {
+                            tracked.clear()
+                            conn.surfaceDestroyed(owner)
+                        }
                     })
                 }
             },
         )
-        DisposableEffect(owner) { onDispose { conn.surfaceDestroyed(owner) } }
+        // A density change may leave the surface's pixel size unchanged: re-announce it with the new dpi.
+        val dpi = runtime.densityDpi
+        LaunchedEffect(owner, dpi) {
+            val s = tracked.surface ?: return@LaunchedEffect
+            if (tracked.width > 0 && tracked.height > 0) conn.surfaceAvailable(owner, s, tracked.width, tracked.height, dpi)
+        }
+        DisposableEffect(owner) {
+            onDispose {
+                tracked.clear()
+                conn.surfaceDestroyed(owner)
+            }
+        }
     }
 
     override fun setVisibleArea(left: Int, top: Int, right: Int, bottom: Int) = conn.setVisibleArea(Rect(left, top, right, bottom))

@@ -71,7 +71,7 @@ class MainActivity : ComponentActivity() {
         }
         maybeAutoStartOnAttach(intent)
         maybeStartAaTls(intent)
-        maybeStartCarAppsPreview(intent)
+        if (maybeStartCarAppsPreview(intent)) return
         skipNextUpdateCheckForAttach = intent?.action == UsbManager.ACTION_USB_ACCESSORY_ATTACHED
         val firstScreen = if (AppSettings.setupComplete(this)) Screen.HOME else Screen.SETUP
         setContent {
@@ -197,10 +197,14 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Debug-build-only shortcut to the on-phone Car Apps preview: --ez car_apps_preview true */
-    private fun maybeStartCarAppsPreview(intent: Intent?) {
-        if (intent?.getBooleanExtra("car_apps_preview", false) != true) return
-        if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) return
+    private fun maybeStartCarAppsPreview(intent: Intent?): Boolean {
+        if (intent?.getBooleanExtra("car_apps_preview", false) != true) return false
+        if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) return false
         startActivity(Intent(this, dev.caraalink.carapp.CarAppsPreviewActivity::class.java))
+        // The preview replaces this task's root so Back from it closes the task instead of
+        // returning to MainActivity. DeveloperTools' own launch keeps its back stack.
+        finish()
+        return true
     }
 
     private fun maybeAutoStartOnAttach(intent: Intent?) {
@@ -297,7 +301,7 @@ class MainActivity : ComponentActivity() {
         }
         maybeAutoStartOnAttach(intent)
         maybeStartAaTls(intent)
-        maybeStartCarAppsPreview(intent)
+        if (maybeStartCarAppsPreview(intent)) return
     }
 
 }

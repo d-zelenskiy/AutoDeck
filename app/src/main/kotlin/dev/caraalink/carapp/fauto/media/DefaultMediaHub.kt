@@ -91,13 +91,21 @@ class DefaultMediaHub(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun followSources() {
-        val ours = _connection.flatMapLatest { c -> c?.state?.map { listOf<Pair<PlaybackSource, SourceState>>(c to it) } ?: flowOf(emptyList()) }
-        val others = tracker.sources.flatMapLatest { list ->
+        // A failed connection (restricted app) may still report metadata, but it cannot drive transport.
+        val ours: Flow<List<Triple<PlaybackSource, SourceState, Boolean>>> = _connection.flatMapLatest { c ->
+            if (c == null) flowOf(emptyList())
+            else combine(c.state, c.status) { st, status ->
+                listOf(Triple(c, st, status is MediaConnection.Status.Failed))
+            }
+        }
+        val others: Flow<List<Triple<PlaybackSource, SourceState, Boolean>>> = tracker.sources.flatMapLatest { list ->
             if (list.isEmpty()) flowOf(emptyList())
-            else combine(list.map { s -> s.state.map { s as PlaybackSource to it } }) { it.toList() }
+            else combine(list.map { s -> s.state.map { s as PlaybackSource to it } }) { pairs ->
+                pairs.map { (s, st) -> Triple(s, st, false) }
+            }
         }
         combine(ours, others) { a, b -> a + b }.collect { all ->
-            val key = pickSource(all.map { (s, st) -> st.candidate(s) }, _current.value?.key)
+            val key = pickSource(all.map { (s, st, failed) -> st.candidate(s, failed) }, _current.value?.key)
             val pick = all.firstOrNull { it.first.key == key }
             _current.value = pick?.first
             _playback.value = pick?.second?.info
@@ -113,18 +121,43 @@ class DefaultMediaHub(
         // one connection at a time; the old app keeps playing and shows up through the tracker
         c?.release()
         ui = null
-        _connection.value = MediaConnection(context, scope, app, art).also { it.connect() }
+        _connection.value = MediaConnection(context, scope, app, art, sessionLookup = {
+            // Restricted apps refuse our MediaBrowser commands, but their system session still works.
+            tracker.sources.value.firstOrNull { it.packageName == app.packageName }
+        }).also { it.connect() }
     }
 
     override suspend fun awaitConnection(timeoutMs: Long): Boolean {
         val c = _connection.value ?: return false
-        return awaitSettled(c.status, timeoutMs) || c.connected
+        if (awaitSettled(c.status, timeoutMs)) return true
+        if (!c.connected) return false
+        // Connected but the root failed (restricted app): usable only through its system session.
+        if (c.status.value !is MediaConnection.Status.Failed) return true
+        return tracker.sources.value.any { it.packageName == c.packageName }
     }
 
     internal fun uiFor(c: MediaConnection): MediaUi = ui?.takeIf { it.connection === c } ?: MediaUi(c, scope).also { ui = it }
 
-    /** Transport goes to what is shown as playing, else to our connection. */
-    private fun target(): PlaybackSource? = _current.value ?: _connection.value
+    /** A failed connection (restricted app) cannot drive transport even if it reports metadata. */
+    private fun usable(source: PlaybackSource): Boolean =
+        source !is MediaConnection || source.status.value !is MediaConnection.Status.Failed
+
+    /** Transport goes to what is shown as playing, else to our connection, else a usable session. */
+    private fun target(): PlaybackSource? {
+        _current.value?.takeIf(::usable)?.let { return it }
+        val c = _connection.value
+        if (c != null) {
+            if (usable(c)) return c
+            // Restricted/failed connection: only its own package's session may drive transport;
+            // otherwise keep the connection for its pending/key fallback, never another app's
+            // session (the connection was selected deliberately).
+            return tracker.sources.value.firstOrNull { it.packageName == c.packageName } ?: c
+        }
+        val sessions = tracker.sources.value
+        if (sessions.isEmpty()) return null
+        val key = pickSource(sessions.map { it.state.value.candidate(it) }, null)
+        return sessions.firstOrNull { it.key == key } ?: sessions.firstOrNull()
+    }
 
     override fun playPause() {
         target()?.playPause()
@@ -155,7 +188,8 @@ class DefaultMediaHub(
     }
 
     @Composable
-    override fun Screen(app: MediaApp, driving: Boolean, modifier: Modifier) = MediaAppScreen(this, app, driving, modifier)
+    override fun Screen(app: MediaApp, driving: Boolean, modifier: Modifier, onExit: () -> Unit) =
+        MediaAppScreen(this, app, driving, modifier, onExit)
 
     override fun release() {
         pauseAll()

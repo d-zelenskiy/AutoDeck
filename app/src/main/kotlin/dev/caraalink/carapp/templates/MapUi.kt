@@ -5,6 +5,7 @@ package dev.caraalink.carapp.templates
 import androidx.car.app.constraints.ConstraintManager
 import androidx.car.app.model.Action
 import androidx.car.app.model.ActionStrip
+import androidx.car.app.model.CarText
 import androidx.car.app.model.GridTemplate
 import androidx.car.app.model.ItemList
 import androidx.car.app.model.ListTemplate
@@ -23,10 +24,13 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -63,6 +67,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -132,8 +137,9 @@ internal fun MapScaffold(
     overlay: @Composable BoxWithConstraintsScope.() -> Unit,
 ) {
     val host = LocalTemplateHost.current
-    val gutter = LocalCarDimens.current.gutter
-    val dock = LocalMapDock.current
+    val compact = LocalCompact.current
+    val gutter = if (compact) 8.dp else LocalCarDimens.current.gutter
+    val dock = if (compact) 0.dp else LocalMapDock.current
     val registry = remember { ObstructionRegistry() }
     val panState = remember { mutableStateOf(false) }
     val panMode = panState.value
@@ -163,16 +169,49 @@ internal fun MapScaffold(
             LocalInCard provides true,
         ) {
             BoxWithConstraints(Modifier.fillMaxSize().padding(start = gutter, top = gutter, end = gutter, bottom = gutter + dock)) {
-                // obstructsMap() only for a strip that is drawn: its rect goes away with it (an empty strip draws
-                // nothing, so its old position would never be updated or removed).
-                if (!panMode) {
-                    overlay()
-                    if (!actionStrip?.actions.isNullOrEmpty()) {
-                        ActionStripView(actionStrip, ActionLook.MapStrip, vertical = false, Modifier.align(Alignment.TopEnd).obstructsMap())
+                val tierNow = if (compact) compactTier(maxHeight.value) else LocalCompactTier.current
+                CompositionLocalProvider(LocalCompactTier provides tierNow) {
+                    if (!panMode) overlay()
+                    if (compact) {
+                        val stripGap = compactDimens(tierNow).stripGap
+                        val panelW = compactPanelWidth(maxWidth.value).dp
+                        val laneStart = (panelW + COMPACT_LANE_GAP_DP.dp).coerceAtMost(maxWidth)
+                        val laneWidth = compactLaneWidth(maxWidth.value)
+                        val topActions = if (panMode) emptyList() else actionStrip?.actions.orEmpty()
+                        val mapActions = mapActionStrip?.actions.orEmpty()
+                        val plan = compactMapStripPlan(
+                            topWidthsDp = topActions.map { it.compactStripWidthDp() },
+                            mapWidthsDp = mapActions.map { it.compactStripWidthDp() },
+                            laneWidthDp = laneWidth,
+                            laneHeightDp = maxHeight.value,
+                            gapDp = stripGap.value,
+                        )
+                        Box(Modifier.fillMaxSize().padding(start = laneStart)) {
+                            if (topActions.isNotEmpty() && plan.topVisibleCount > 0) {
+                                CompactTopActionStrip(
+                                    topActions.take(plan.topVisibleCount),
+                                    stripGap,
+                                    Modifier.align(Alignment.TopEnd).obstructsMap(),
+                                )
+                            }
+                            if (mapActions.isNotEmpty()) {
+                                CompactMapActionStrip(
+                                    mapActions,
+                                    stripGap,
+                                    Modifier.align(Alignment.BottomEnd).obstructsMap(),
+                                )
+                            }
+                        }
+                    } else {
+                        if (!panMode) {
+                            if (!actionStrip?.actions.isNullOrEmpty()) {
+                                ActionStripView(actionStrip, ActionLook.MapStrip, vertical = false, Modifier.align(Alignment.TopEnd).obstructsMap())
+                            }
+                        }
+                        if (!mapActionStrip?.actions.isNullOrEmpty()) {
+                            ActionStripView(mapActionStrip, ActionLook.MapStrip, vertical = true, Modifier.align(Alignment.BottomEnd).obstructsMap())
+                        }
                     }
-                }
-                if (!mapActionStrip?.actions.isNullOrEmpty()) {
-                    ActionStripView(mapActionStrip, ActionLook.MapStrip, vertical = true, Modifier.align(Alignment.BottomEnd).obstructsMap())
                 }
             }
         }
@@ -180,12 +219,49 @@ internal fun MapScaffold(
     ReportAreas(registry, panState, dock)
 }
 
+/** Worst-case compact strip width of an action, matching how [ActionView] draws it. */
+private fun Action.compactStripWidthDp(): Float {
+    val titled = type != Action.TYPE_BACK && type != Action.TYPE_PAN &&
+        type != Action.TYPE_MEDIA_PLAYBACK && type != Action.TYPE_APP_ICON &&
+        !CarText.isNullOrEmpty(title)
+    return compactActionWidthDp(titled)
+}
+
+/** Compact top action strip: FlowRow wrapped right-aligned in the map lane. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CompactTopActionStrip(actions: List<Action>, gap: Dp, modifier: Modifier = Modifier) {
+    FlowRow(
+        modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(gap, Alignment.End),
+        verticalArrangement = Arrangement.spacedBy(gap),
+    ) {
+        actions.forEach { ActionView(it, ActionLook.MapStrip) }
+    }
+}
+
+/** Compact map action strip: bottom-end FlowRow, wrapping by actual widths inside the lane. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CompactMapActionStrip(actions: List<Action>, gap: Dp, modifier: Modifier = Modifier) {
+    FlowRow(
+        modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(gap, Alignment.End),
+        verticalArrangement = Arrangement.spacedBy(gap),
+    ) {
+        actions.forEach { ActionView(it, ActionLook.MapStrip) }
+    }
+}
+
 /** Sends visible/stable area changes (map-surface px) to the app, deduplicated. */
 @Composable
 private fun ReportAreas(registry: ObstructionRegistry, panState: androidx.compose.runtime.State<Boolean>, dock: Dp) {
     val host = LocalTemplateHost.current
-    val dockPx = with(androidx.compose.ui.platform.LocalDensity.current) { dock.toPx() }
-    LaunchedEffect(registry, host, dockPx) {
+    val density = LocalDensity.current
+    val densityScale = density.density
+    val dockPx = with(density) { dock.toPx() }
+    // Density is part of the key: a resize/dpi change needs a fresh visible/stable area report.
+    LaunchedEffect(registry, host, dockPx, densityScale) {
         var lastVisible: List<Int>? = null
         var lastStable: List<Int>? = null
         snapshotFlow { Triple(registry.map, registry.rects.values.toList(), panState.value) }
@@ -282,6 +358,15 @@ internal val BoxWithConstraintsScope.narrow: Boolean get() = maxWidth < 600.dp |
  */
 @Composable
 internal fun BoxWithConstraintsScope.MapContentCard(content: @Composable () -> Unit) {
+    if (LocalCompact.current) {
+        val r = 20.dp
+        // Compact panels always use the side-panel geometry, shrinking the panel on very narrow
+        // screens so the map lane (and its action strip) stays usable instead of overlapping a
+        // centered bottom sheet.
+        val m = Modifier.align(Alignment.TopStart).width(compactPanelWidth(maxWidth.value).dp).fillMaxHeight()
+        CarCard(m.shadow(3.dp, RoundedCornerShape(r)).obstructsMap()) { content() }
+        return
+    }
     val r = LocalCarDimens.current.cardRadius
     val m = if (narrow) {
         Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(maxHeight * 0.55f)
@@ -353,7 +438,16 @@ internal fun RoutePreviewNavigationTemplateView(t: RoutePreviewNavigationTemplat
                 loading = t.isLoading,
                 limitType = ConstraintManager.CONTENT_LIMIT_TYPE_ROUTE_LIST,
                 footer = t.navigateAction?.let { action ->
-                    { ActionView(action, ActionLook.Button, Modifier.fillMaxWidth().padding(12.dp), fill = true, forcePrimary = true) }
+                    {
+                        val compact = LocalCompact.current
+                        ActionView(
+                            action,
+                            ActionLook.Button,
+                            Modifier.fillMaxWidth().padding(if (compact) 8.dp else 12.dp),
+                            fill = true,
+                            forcePrimary = true,
+                        )
+                    }
                 },
             )
         }
@@ -391,16 +485,23 @@ private fun MapListCard(
     footer: (@Composable () -> Unit)? = null,
 ) {
     val host = LocalTemplateHost.current
+    val compact = LocalCompact.current
     Column(Modifier.fillMaxSize()) {
         val extra: (@Composable androidx.compose.foundation.layout.RowScope.() -> Unit)? = refresh?.let { d ->
             {
+                val target = if (compact) 48.dp else LocalCarDimens.current.touchTarget
                 Box(
-                    Modifier.size(LocalCarDimens.current.touchTarget).clip(CircleShape)
+                    Modifier.size(target).clip(CircleShape)
                         .carFocusHighlight(CircleShape)
                         .clickable { safeCall("onContentRefreshRequested") { d.sendContentRefreshRequested(host.done) } },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.Refresh, "Refresh", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(32.dp))
+                    Icon(
+                        Icons.Rounded.Refresh,
+                        "Refresh",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(if (compact) 22.dp else 32.dp),
+                    )
                 }
             }
         }

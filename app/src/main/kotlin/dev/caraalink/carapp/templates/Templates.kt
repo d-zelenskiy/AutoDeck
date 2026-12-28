@@ -23,6 +23,7 @@ import androidx.car.app.navigation.model.PlaceListNavigationTemplate
 import androidx.car.app.navigation.model.RoutePreviewNavigationTemplate
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,6 +44,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.caraalink.R
+import dev.caraalink.carapp.LocalCarDimens
 import androidx.annotation.OptIn as AndroidXOptIn
 
 /**
@@ -63,8 +65,30 @@ val renderTemplate: TemplateRenderer = { template, host, modifier -> RenderTempl
  */
 @Composable
 fun RenderTemplate(template: Template, host: TemplateHost, modifier: Modifier = Modifier) {
-    CompositionLocalProvider(LocalTemplateHost provides host) {
-        Box(modifier) { TemplateContent(template) }
+    if (!host.compact) {
+        CompositionLocalProvider(LocalTemplateHost provides host) {
+            Box(modifier) { TemplateContent(template) }
+        }
+        return
+    }
+    val compactDimens = compactDimens(CompactTier.STANDARD)
+    val base = LocalCarDimens.current
+    CompositionLocalProvider(
+        LocalTemplateHost provides host,
+        LocalCompact provides true,
+        LocalCarDimens provides base.copy(
+            touchTarget = compactDimens.touchTarget,
+            gutter = compactDimens.gutter,
+            cardRadius = compactDimens.cardRadius,
+            iconSize = compactDimens.iconSize,
+        ),
+    ) {
+        BoxWithConstraints(modifier) {
+            val tier = compactTier(maxHeight.value)
+            CompositionLocalProvider(LocalCompactTier provides tier) {
+                Box(Modifier.fillMaxSize()) { TemplateContent(template) }
+            }
+        }
     }
 }
 

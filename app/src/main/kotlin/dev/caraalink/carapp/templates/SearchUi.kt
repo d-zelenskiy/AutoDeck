@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
@@ -37,6 +38,7 @@ import dev.caraalink.carapp.LocalCarDimens
 internal fun SearchTemplateView(t: SearchTemplate) {
     val host = LocalTemplateHost.current
     val d = LocalCarDimens.current
+    val compact = LocalCompact.current
     val delegate = t.searchCallbackDelegate
     // local text state: the app echoes results, not the text, so we own what is typed
     var query by remember { mutableStateOf(t.initialSearchText.orEmpty()) }
@@ -63,12 +65,16 @@ internal fun SearchTemplateView(t: SearchTemplate) {
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Row(
-            Modifier.fillMaxWidth().height(d.touchTarget + 20.dp).padding(horizontal = 16.dp),
+            if (compact) {
+                Modifier.fillMaxWidth().heightIn(min = compactDimens().headerMinHeight).padding(horizontal = 8.dp)
+            } else {
+                Modifier.fillMaxWidth().height(d.touchTarget + 20.dp).padding(horizontal = 16.dp)
+            },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            t.headerAction?.let {
+            t.headerAction?.takeUnless { compact && it.type == androidx.car.app.model.Action.TYPE_APP_ICON }?.let {
                 ActionView(it, ActionLook.Header)
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(if (compact) 4.dp else 8.dp))
             }
             CarTextField(
                 value = query,
@@ -81,7 +87,12 @@ internal fun SearchTemplateView(t: SearchTemplate) {
                 modifier = Modifier.weight(1f),
                 leadingIcon = Icons.Rounded.Search,
             )
-            ActionStripView(t.actionStrip, ActionLook.Strip, vertical = false, Modifier.padding(start = 12.dp))
+            ActionStripView(
+                t.actionStrip,
+                ActionLook.Strip,
+                vertical = false,
+                Modifier.padding(start = if (compact) 6.dp else 12.dp),
+            )
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val results: @Composable (Modifier) -> Unit = { m ->

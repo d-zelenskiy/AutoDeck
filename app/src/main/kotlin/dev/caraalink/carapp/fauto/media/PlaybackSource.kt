@@ -21,9 +21,6 @@ internal interface PlaybackSource {
     fun previous()
     fun seekTo(positionMs: Long)
     fun skipTo(entry: QueueEntry)
-
-    /** Ask the app to play something from a search query (e.g. a radio wave). No-op when unsupported. */
-    fun playFromSearch(query: String) {}
 }
 
 /** Everything the now-playing view shows for one source. */
@@ -60,12 +57,13 @@ internal data class MediaError(
     val restricted: Boolean = false,
 )
 
-internal fun SourceState.candidate(source: PlaybackSource) = SourceCandidate(
+internal fun SourceState.candidate(source: PlaybackSource, failed: Boolean = false) = SourceCandidate(
     key = source.key,
     packageName = source.packageName,
     connected = source.isConnection,
     playing = info?.playing == true,
     hasMedia = info != null,
+    failed = failed,
 )
 
 /** True while the source is playing or has play requested (buffering/connecting): disconnect pauses it. */

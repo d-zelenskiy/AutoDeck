@@ -10,9 +10,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -68,14 +71,36 @@ internal fun gridCellWidth(itemSize: Int): Dp = when (itemSize) {
     else -> 150.dp
 }
 
+/**
+ * Minimum cell width for compact grids: smaller than the fullscreen nominal tile.
+ * Numeric values cover both GridTemplate (SMALL 1, MEDIUM 2, LARGE 4) and GridSection
+ * (SMALL 1, MEDIUM 2, LARGE 3, EXTRA_LARGE 4).
+ */
+internal fun compactGridCellMin(itemSize: Int): Float = when (itemSize) {
+    1 -> 80f
+    2 -> 96f
+    3 -> 104f
+    else -> 120f
+}
+
+/** Columns of compact grid cells (including [gapDp]) that fit in [availableWidthDp]. */
+internal fun compactGridColumns(availableWidthDp: Float, itemSize: Int, gapDp: Float): Int {
+    val min = compactGridCellMin(itemSize)
+    val gap = gapDp.coerceAtLeast(0f)
+    val width = availableWidthDp.coerceAtLeast(0f)
+    return (((width + gap) / (min + gap)).toInt()).coerceAtLeast(1)
+}
+
 @Composable
 internal fun ItemGrid(list: ItemList, itemSize: Int, circle: Boolean, bottomClearance: Dp = 0.dp, state: LazyGridState = rememberLazyGridState()) {
     val host = LocalTemplateHost.current
     val inCard = LocalInCard.current
+    val compact = LocalCompact.current
     val limit = host.contentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_GRID).takeIf { it > 0 } ?: Int.MAX_VALUE
     // identity, not ItemList.equals: that finds two lists whose items differ only by a bitmap image equal
     val items = remember(System.identityHashCode(list), limit) { list.items.filterIsInstance<GridItem>().take(limit) }
     val cell = gridCellWidth(itemSize)
+    val gridMin = if (compact) compactGridCellMin(itemSize).dp else cell
 
     val visibility = list.onItemVisibilityChangedDelegate
     if (visibility != null) {
@@ -94,14 +119,20 @@ internal fun ItemGrid(list: ItemList, itemSize: Int, circle: Boolean, bottomClea
         }
     }
 
-    val pad = if (inCard) 12.dp else 24.dp
+    val pad = if (compact) compactDimens().listHpad else if (inCard) 12.dp else 24.dp
+    val gridGap = if (compact) 8.dp else 12.dp
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(cell),
+        columns = GridCells.Adaptive(gridMin),
         state = state,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = pad, end = pad, top = 4.dp, bottom = pad + bottomClearance),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(
+            start = pad,
+            end = pad,
+            top = if (compact) 2.dp else 4.dp,
+            bottom = pad + bottomClearance,
+        ),
+        verticalArrangement = Arrangement.spacedBy(gridGap),
+        horizontalArrangement = Arrangement.spacedBy(gridGap),
     ) {
         itemsIndexed(items) { _, item -> GridItemCell(item, circle, cell) }
     }
@@ -112,6 +143,7 @@ internal fun ItemGrid(list: ItemList, itemSize: Int, circle: Boolean, bottomClea
 internal fun GridItemCell(item: GridItem, circle: Boolean, cell: Dp, modifier: Modifier = Modifier) {
     val host = LocalTemplateHost.current
     val scheme = MaterialTheme.colorScheme
+    val compact = LocalCompact.current
     val delegate = item.onClickDelegate
     val large = item.imageType == GridItem.IMAGE_TYPE_LARGE
     val tile = cell - 40.dp
@@ -122,24 +154,23 @@ internal fun GridItemCell(item: GridItem, circle: Boolean, cell: Dp, modifier: M
             .padding(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.size(tile)) {
-            Box(
-                Modifier.fillMaxSize().clip(shape).background(if (large) scheme.surfaceContainerHigh else scheme.surfaceContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                when {
-                    item.isLoading -> CircularProgressIndicator(Modifier.size(40.dp), strokeWidth = 4.dp)
-                    large -> CarIconView(item.image, tile, contentScale = ContentScale.Crop, shape = shape)
-                    else -> CarIconView(item.image, tile * 0.55f)
-                }
+        if (compact) {
+            // Compact panels are narrow: derive the square tile from the actual cell width
+            // instead of the fullscreen nominal cell size, so images never overflow their cell.
+            BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1f)) {
+                GridTileContent(item, large, maxWidth, shape)
             }
-            item.badge?.let { GridBadge(it, Modifier.align(Alignment.TopEnd)) }
+        } else {
+            Box(Modifier.size(tile)) {
+                GridTileContent(item, large, tile, shape)
+            }
         }
         item.progressBar?.let { bar ->
             Spacer(Modifier.height(6.dp))
             LinearProgressIndicator(
                 progress = bar.progress.coerceIn(0f, 1f),
-                modifier = Modifier.size(width = tile, height = 6.dp).clip(RoundedCornerShape(3.dp)),
+                modifier = (if (compact) Modifier.fillMaxWidth().height(6.dp) else Modifier.size(width = tile, height = 6.dp))
+                    .clip(RoundedCornerShape(3.dp)),
                 color = carColor(bar.color, scheme.primary),
                 trackColor = scheme.surfaceContainerHighest,
             )
@@ -148,6 +179,23 @@ internal fun GridItemCell(item: GridItem, circle: Boolean, cell: Dp, modifier: M
         CarTextView(item.title, style = MaterialTheme.typography.labelLarge, color = scheme.onSurface, maxLines = 2, textAlign = TextAlign.Center)
         CarTextView(item.text, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, maxLines = 1, textAlign = TextAlign.Center)
     }
+}
+
+/** The square artwork inside a grid cell, with its badge. */
+@Composable
+private fun BoxScope.GridTileContent(item: GridItem, large: Boolean, tile: Dp, shape: Shape) {
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        Modifier.fillMaxSize().clip(shape).background(if (large) scheme.surfaceContainerHigh else scheme.surfaceContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            item.isLoading -> CircularProgressIndicator(Modifier.size(40.dp), strokeWidth = 4.dp)
+            large -> CarIconView(item.image, tile, contentScale = ContentScale.Crop, shape = shape)
+            else -> CarIconView(item.image, tile * 0.55f)
+        }
+    }
+    item.badge?.let { GridBadge(it, Modifier.align(Alignment.TopEnd)) }
 }
 
 @Composable

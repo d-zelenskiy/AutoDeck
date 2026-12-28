@@ -155,15 +155,12 @@ class Settings(context: Context) {
         set(v) = prefs.edit { putString("car_style", v) }
 
     /**
-     * The car screen's layout — independent of [carStyle]'s colors: [LAYOUT_CLASSIC] (the default,
-     * AARE's original rail/dashboard/bottom-bar arrangement) or [LAYOUT_DUSK] (the restructured
-     * layout from `CarUI/dusk.html`: a floating glass rail, a resume-playback header on Home, a
-     * full-bleed Nav view, a three-column Phone screen, a sidebar Settings screen). Any of the 5
-     * color themes can be paired with either layout.
+     * The car screen is Classic-only: any previously stored layout choice is forgotten, and
+     * existing installs with another layout resolve to [LAYOUT_CLASSIC].
      */
     var carLayout: String
-        get() = prefs.getString("car_layout", LAYOUT_CLASSIC) ?: LAYOUT_CLASSIC
-        set(v) = prefs.edit { putString("car_layout", v) }
+        get() = LAYOUT_CLASSIC
+        set(v) = prefs.edit { remove("car_layout") }
 
     /**
      * Passenger mode: ignore the car's "driving" signal, so a passenger can type a destination or
@@ -326,6 +323,53 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("read_messages", false)
         set(v) = prefs.edit { putBoolean("read_messages", v) }
 
+    // ---------------------------------------------------------------- TTS
+
+    /** TTS engine: "system" (phone's TTS) or "sherpa" (bundled offline neural voices). */
+    var ttsEngine: String
+        get() = prefs.getString("tts_engine", "system") ?: "system"
+        set(v) = prefs.edit { putString("tts_engine", v) }
+
+    /** Package of the chosen system TTS engine, null = system default. */
+    var ttsSystemEngine: String?
+        get() = prefs.getString("tts_system_engine", null)?.takeIf { it.isNotBlank() }
+        set(v) = prefs.edit { if (v.isNullOrBlank()) remove("tts_system_engine") else putString("tts_system_engine", v) }
+
+    /** Name of the chosen system TTS voice, null = best matching voice. */
+    var ttsSystemVoice: String?
+        get() = prefs.getString("tts_system_voice", null)?.takeIf { it.isNotBlank() }
+        set(v) = prefs.edit { if (v.isNullOrBlank()) remove("tts_system_voice") else putString("tts_system_voice", v) }
+
+    /** System voice gender preference: "any", "female" or "male". */
+    var ttsGender: String
+        get() = prefs.getString("tts_gender", "any") ?: "any"
+        set(v) = prefs.edit { putString("tts_gender", v) }
+
+    /** Speech rate multiplier. */
+    var ttsSpeechRate: Float
+        get() = prefs.getFloat("tts_speech_rate", 1.03f)
+        set(v) = prefs.edit { putFloat("tts_speech_rate", v) }
+
+    /** Voice pitch multiplier. */
+    var ttsPitch: Float
+        get() = prefs.getFloat("tts_pitch", 1.02f)
+        set(v) = prefs.edit { putFloat("tts_pitch", v) }
+
+    /** Assistant speech volume (0..1). */
+    var ttsVolume: Float
+        get() = prefs.getFloat("tts_volume", 0.9f)
+        set(v) = prefs.edit { putFloat("tts_volume", v) }
+
+    /** Audio ducking mode: "duck", "pause" or "software". */
+    var ttsDuckMode: String
+        get() = prefs.getString("tts_duck_mode", "duck") ?: "duck"
+        set(v) = prefs.edit { putString("tts_duck_mode", v) }
+
+    /** Piper voice for the Sherpa engine: "irina" or "ruslan". */
+    var ttsPiperVoice: String
+        get() = prefs.getString("tts_piper_voice", "irina") ?: "irina"
+        set(v) = prefs.edit { putString("tts_piper_voice", v) }
+
     /** Cars AARE connected to: name to the last connection time (ms). */
     val knownCars: Map<String, Long>
         get() = prefs.getStringSet("known_cars", emptySet()).orEmpty().mapNotNull { e ->
@@ -360,6 +404,11 @@ class Settings(context: Context) {
     var appOrder: List<String>
         get() = prefs.getString("app_order", null)?.split('\n')?.filter { it.isNotBlank() } ?: emptyList()
         set(v) = prefs.edit { putString("app_order", v.joinToString("\n")) }
+
+    /** The apps opened last (entry ids), newest first; restored on the next cold start. */
+    var recentApps: List<String>
+        get() = prefs.getString("recent_apps", null)?.split('\n')?.filter { it.isNotBlank() } ?: emptyList()
+        set(v) = prefs.edit { putString("recent_apps", v.joinToString("\n")) }
 
     /** Runtime permissions setup has asked for at least once, to tell a dismissed dialog from a refusal for good. */
     var requestedPermissions: Set<String>

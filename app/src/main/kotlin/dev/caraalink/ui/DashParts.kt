@@ -1,5 +1,9 @@
 package dev.caraalink.ui
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -43,7 +47,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -285,19 +291,54 @@ fun DashLink(text: String, onClick: () -> Unit) {
     }
 }
 
-/** "AA BRIDGE" wordmark with the settings gear. */
+/** "AA BRIDGE" wordmark with the support button and the settings gear. */
 @Composable
 fun DashTopBar(onOpenSettings: () -> Unit) {
+    val context = LocalContext.current
     Row(
         Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column {
-            Text(stringResource(R.string.app_name).uppercase(), color = Dash.Teal, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.5.sp)
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(stringResource(R.string.app_name).uppercase(), color = Dash.Teal, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        IconButton(onClick = onOpenSettings) {
-            Icon(Icons.Rounded.Settings, contentDescription = stringResource(R.string.settings), tint = Dash.Teal)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            val pill = RoundedCornerShape(50)
+            Box(
+                Modifier
+                    .heightIn(min = 44.dp)
+                    .clip(pill)
+                    .border(1.dp, Dash.Teal.copy(alpha = 0.45f), pill)
+                    .clickable(role = Role.Button, onClickLabel = stringResource(R.string.main_support)) {
+                        try {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(DASH_SUPPORT_URL)))
+                        } catch (_: ActivityNotFoundException) {
+                            Toast.makeText(context, context.getString(R.string.main_support_failed, DASH_SUPPORT_URL), Toast.LENGTH_LONG).show()
+                        } catch (_: Throwable) {
+                            Toast.makeText(context, context.getString(R.string.main_support_failed, DASH_SUPPORT_URL), Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    stringResource(R.string.main_support),
+                    color = Dash.Teal,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(onClick = onOpenSettings) {
+                Icon(Icons.Rounded.Settings, contentDescription = stringResource(R.string.settings), tint = Dash.Teal)
+            }
         }
     }
 }
+
+private const val DASH_SUPPORT_URL = "https://pay.cloudtips.ru/p/03133133"

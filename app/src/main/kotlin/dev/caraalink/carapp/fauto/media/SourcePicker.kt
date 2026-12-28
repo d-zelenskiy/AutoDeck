@@ -14,11 +14,15 @@ data class SourceCandidate(
     val playing: Boolean,
     /** Has something loaded (metadata), even if paused. */
     val hasMedia: Boolean,
+    /** Our connection failed (e.g. root PERMISSION_DENIED) and must not drive playback. */
+    val failed: Boolean = false,
 )
 
 /**
  * Chooses which source "now playing" and the transport buttons follow.
  *
+ * - A failed connection (e.g. a restricted app whose library root was refused) is ignored: it may
+ *   still report metadata, but cannot control playback and must not hide the same app's session.
  * - A playing source wins: our connection first, then the previous pick, then the system's order
  *   (MediaSessionManager lists the most recently active session first).
  * - When nothing plays, stay on the previous pick so pausing never jumps to another app.
@@ -26,8 +30,9 @@ data class SourceCandidate(
  *   but media3 gives us richer state (queue, custom layout, errors).
  */
 fun pickSource(candidates: List<SourceCandidate>, previousKey: String?): String? {
-    val connected = candidates.firstOrNull { it.connected }
-    val list = candidates.filter {
+    val usable = candidates.filterNot { it.failed }
+    val connected = usable.firstOrNull { it.connected }
+    val list = usable.filter {
         it.connected || connected == null || !connected.hasMedia || it.packageName != connected.packageName
     }
     val previous = list.firstOrNull { it.key == previousKey }

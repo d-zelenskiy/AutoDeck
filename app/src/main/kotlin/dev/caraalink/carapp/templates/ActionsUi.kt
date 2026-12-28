@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.caraalink.carapp.carFocusHighlight
 import dev.caraalink.carapp.LocalCarDimens
 
@@ -79,9 +80,12 @@ internal fun ActionView(
     val pan = LocalPanControl.current
     val d = LocalCarDimens.current
     val scheme = MaterialTheme.colorScheme
+    val compact = LocalCompact.current
 
     if (action.type == Action.TYPE_APP_ICON) {
-        Box(modifier.size(d.touchTarget), contentAlignment = Alignment.Center) { AppIconView(48.dp) }
+        Box(modifier.size(if (compact) COMPACT_ACTION_DP.dp else d.touchTarget), contentAlignment = Alignment.Center) {
+            AppIconView(if (compact) 32.dp else 48.dp)
+        }
         return
     }
     if (action.type == Action.TYPE_PAN && pan == null) return // no map here: nothing to pan
@@ -129,22 +133,28 @@ internal fun ActionView(
         look == ActionLook.MapStrip -> scheme.surfaceContainerHigh to scheme.onSurface
         else -> scheme.surfaceContainerHigh to scheme.onSurface
     }
-    val height: Dp = when (look) {
-        ActionLook.Header, ActionLook.Strip -> if (titled) 64.dp else d.touchTarget
-        ActionLook.MapStrip -> if (titled) 64.dp else 68.dp
-        ActionLook.Button, ActionLook.Fab -> d.touchTarget
+    val compactD = compactDimens(LocalCompactTier.current)
+    val height: Dp = when {
+        compact -> COMPACT_ACTION_DP.dp
+        look == ActionLook.Header || look == ActionLook.Strip -> if (titled) 64.dp else d.touchTarget
+        look == ActionLook.MapStrip -> if (titled) 64.dp else 68.dp
+        else -> d.touchTarget
     }
     val minWidth = when {
+        compact && look == ActionLook.Button && titled -> 96.dp
         look == ActionLook.Button && titled -> 160.dp
         else -> height
     }
     val hasIcon = vec != null || icon != null
-    val iconSize = if (titled) 30.dp else d.iconSize
+    val iconSize: Dp = if (compact) {
+        if (titled) 22.dp else if (look == ActionLook.MapStrip) compactD.stripIcon else compactD.iconSize
+    } else if (titled) 30.dp else d.iconSize
     // Keep titled header/strip pills from pushing the rest of the bar off-screen; long titles
     // ellipsize inside the cap (CarTextView is maxLines=1, TextOverflow.Ellipsis).
-    val widthCap: Dp? = when (look) {
-        ActionLook.Header, ActionLook.Strip -> if (titled) 220.dp else null
-        ActionLook.MapStrip -> if (titled) 200.dp else null
+    val widthCap: Dp? = when {
+        compact && titled -> 144.dp
+        look == ActionLook.Header || look == ActionLook.Strip -> if (titled) 220.dp else null
+        look == ActionLook.MapStrip -> if (titled) 200.dp else null
         else -> null
     }
     ActionSurface(
@@ -152,10 +162,11 @@ internal fun ActionView(
         height = height,
         minWidth = minWidth,
         elevated = look == ActionLook.MapStrip || look == ActionLook.Fab,
+        elevation = if (compact) 3.dp else 6.dp,
         enabled = action.isEnabled,
         onClick = onClick,
         modifier = if (widthCap != null) modifier.widthIn(max = widthCap) else modifier,
-        horizontalPadding = if (titled) (if (look == ActionLook.Button) 28.dp else 20.dp) else 0.dp,
+        horizontalPadding = if (titled) (if (compact) 14.dp else if (look == ActionLook.Button) 28.dp else 20.dp) else 0.dp,
     ) {
         if (vec != null) {
             Icon(vec, label.plain().ifEmpty { null }, tint = fg, modifier = Modifier.size(iconSize))
@@ -163,12 +174,14 @@ internal fun ActionView(
             CarIconView(icon, iconSize, monochromeTint = fg)
         }
         if (titled) {
-            if (hasIcon) Spacer(Modifier.width(10.dp))
+            if (hasIcon) Spacer(Modifier.width(if (compact) 6.dp else 10.dp))
             CarTextView(
                 label,
                 if (fill) Modifier.weight(1f, fill = false) else Modifier,
-                style = MaterialTheme.typography.labelLarge,
+                style = if (compact) MaterialTheme.typography.labelMedium.copy(fontSize = 14.sp, lineHeight = 18.sp)
+                else MaterialTheme.typography.labelLarge,
                 color = fg,
+                maxLines = 1,
             )
         }
     }
@@ -180,6 +193,7 @@ private fun ActionSurface(
     height: Dp,
     minWidth: Dp,
     elevated: Boolean,
+    elevation: Dp,
     enabled: Boolean,
     onClick: (() -> Unit)?,
     modifier: Modifier,
@@ -189,7 +203,7 @@ private fun ActionSurface(
     val shape = RoundedCornerShape(percent = 50)
     Row(
         modifier
-            .then(if (elevated) Modifier.shadow(6.dp, shape) else Modifier)
+            .then(if (elevated) Modifier.shadow(elevation, shape) else Modifier)
             .height(height)
             .widthIn(min = minWidth)
             .clip(shape)
@@ -208,12 +222,13 @@ private fun ActionSurface(
 internal fun ActionStripView(strip: ActionStrip?, look: ActionLook, vertical: Boolean, modifier: Modifier = Modifier) {
     val actions = strip?.actions.orEmpty()
     if (actions.isEmpty()) return
+    val gap = if (LocalCompact.current) compactDimens().stripGap else 12.dp
     if (vertical) {
-        Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.End) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(gap), horizontalAlignment = Alignment.End) {
             actions.forEach { ActionView(it, look) }
         }
     } else {
-        Row(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(modifier, horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
             actions.forEach { ActionView(it, look) }
         }
     }
@@ -222,7 +237,8 @@ internal fun ActionStripView(strip: ActionStrip?, look: ActionLook, vertical: Bo
 /** Floating actions of List/Grid/SectionedItem templates, bottom end. */
 @Composable
 internal fun FloatingActions(actions: List<Action>, modifier: Modifier = Modifier) {
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+    val gap = if (LocalCompact.current) compactDimens().stripGap else 16.dp
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
         actions.forEach { ActionView(it, ActionLook.Fab) }
     }
 }
@@ -231,7 +247,8 @@ internal fun FloatingActions(actions: List<Action>, modifier: Modifier = Modifie
 @Composable
 internal fun ActionButtons(actions: List<Action>, modifier: Modifier = Modifier, fill: Boolean = false) {
     if (actions.isEmpty()) return
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+    val gap = if (LocalCompact.current) compactDimens().stripGap else 16.dp
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
         actions.forEach { a ->
             ActionView(a, ActionLook.Button, if (fill) Modifier.weight(1f) else Modifier, fill = fill)
         }
@@ -250,4 +267,6 @@ private fun Action.isDrawn(): Boolean = when (type) {
 }
 
 /** Space to leave under scrolling content so floating actions never hide the last row. */
-internal fun fabClearance(actions: List<Action>): Dp = if (actions.none { it.isDrawn() }) 0.dp else 76.dp + 32.dp
+@Composable
+internal fun fabClearance(actions: List<Action>): Dp =
+    if (actions.none { it.isDrawn() }) 0.dp else if (LocalCompact.current) 48.dp + 16.dp else 76.dp + 32.dp

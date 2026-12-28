@@ -34,7 +34,6 @@ data class CarAppInfo(
 
         /** Popular map/navigation apps allowed onto the dashboard's map widget. Ask to add more. */
         val KNOWN_NAVIGATION_PACKAGES = setOf(
-            "com.google.android.apps.maps", // Google Maps
             "com.waze",                     // Waze
             "ru.dublgis.dgismobile",        // 2GIS
             "sa.hudhud.maps",                // HUDHUD Maps

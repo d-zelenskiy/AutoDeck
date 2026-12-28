@@ -9,6 +9,7 @@ import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.net.Uri
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -217,11 +218,14 @@ internal class SessionSource(
             canPrevious = actions and PlaybackState.ACTION_SKIP_TO_PREVIOUS != 0L,
             canNext = actions and PlaybackState.ACTION_SKIP_TO_NEXT != 0L,
             canSeek = actions and PlaybackState.ACTION_SEEK_TO != 0L,
-            actions = ps?.customActions.orEmpty().take(MAX_ACTIONS).map { a ->
-                CustomAction(a.action, a.name.toString(), IconRef(packageName, a.icon)) {
-                    controller.transportControls.sendCustomAction(a, null)
-                }
-            },
+            actions = ps?.customActions.orEmpty()
+                .filterNot { MediaActionLabels.isTransportDuplicate(it.name) }
+                .take(MAX_ACTIONS)
+                .map { a ->
+                    CustomAction(a.action, a.name?.toString().orEmpty(), if (a.icon != 0) IconRef(packageName, a.icon) else null) {
+                        controller.transportControls.sendCustomAction(a, a.extras ?: Bundle.EMPTY)
+                    }
+                },
             queue = queueOf(ps),
             error = error,
         )
@@ -271,7 +275,6 @@ internal class SessionSource(
     override fun previous() = controller.transportControls.skipToPrevious()
     override fun seekTo(positionMs: Long) = controller.transportControls.seekTo(positionMs)
     override fun skipTo(entry: QueueEntry) = controller.transportControls.skipToQueueItem(entry.id)
-    override fun playFromSearch(query: String) = controller.transportControls.playFromSearch(query, null)
 
     companion object {
         private const val MAX_ACTIONS = 4

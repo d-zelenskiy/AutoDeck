@@ -287,6 +287,7 @@ private fun StradaMapCard(
 private fun StradaAudioCard(state: CarUiState, actions: CarActions, c: StradaColors, modifier: Modifier) {
     val np = state.nowPlaying
     val media = state.app(np?.appId ?: state.activeMediaAppId)
+    val progress = rememberAnimatedPlaybackFraction(np?.takeIf { it.durationMs > 0 })
     StradaCard(c, modifier) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             // The dashboard card height shrinks on short head units: keep the ring small enough that
@@ -310,7 +311,7 @@ private fun StradaAudioCard(state: CarUiState, actions: CarActions, c: StradaCol
                 Spacer(Modifier.weight(1f))
                 // Circular art with a progress ring.
                 Box(contentAlignment = Alignment.Center) {
-                    val frac = if (np != null && np.durationMs > 0) (np.positionMs.toFloat() / np.durationMs).coerceIn(0f, 1f) else 0f
+                    val frac = if (np != null && np.durationMs > 0) progress else 0f
                     Canvas(Modifier.size(ring)) {
                         val sw = 7.dp.toPx()
                         val inset = sw / 2

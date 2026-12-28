@@ -69,7 +69,7 @@ interface MediaHub {
 
     /** Full-screen UI for an app: browse tree (list/grid per content style), search, now playing. */
     @Composable
-    fun Screen(app: MediaApp, driving: Boolean, modifier: Modifier)
+    fun Screen(app: MediaApp, driving: Boolean, modifier: Modifier, onExit: () -> Unit)
 
     /** Pauses anything still playing and disconnects everything. */
     fun release()

@@ -1,12 +1,20 @@
 package dev.caraalink.carapp.fauto.host
 
+import android.Manifest
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.location.Location
+import android.media.AudioManager
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.telephony.PhoneNumberUtils
@@ -14,28 +22,58 @@ import android.telephony.TelephonyManager
 import android.util.Log
 import androidx.car.app.CarContext
 import androidx.car.app.constraints.ConstraintManager
+import androidx.car.app.model.Template
 import androidx.car.app.navigation.model.Trip
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.IconCompat
 import androidx.core.graphics.drawable.toBitmap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import dev.caraalink.R
 import dev.caraalink.carapp.CarAppScreen
 import dev.caraalink.carapp.CarAppUiHost
 import dev.caraalink.carapp.fauto.Settings
+import dev.caraalink.carapp.fauto.assistant.ContactEntry
+import dev.caraalink.carapp.fauto.assistant.MediaCommand
+import dev.caraalink.carapp.fauto.assistant.SavedPlace
+import dev.caraalink.carapp.fauto.assistant.VoiceAssistantController
+import dev.caraalink.carapp.fauto.assistant.VoiceAssistantHost
 import dev.caraalink.carapp.fauto.car.Calls
 import dev.caraalink.carapp.fauto.car.DashboardInfo
+import dev.caraalink.carapp.fauto.media.MediaApp
 import dev.caraalink.carapp.fauto.media.MediaHub
 import dev.caraalink.carapp.fauto.notify.CarNotificationListener
 import dev.caraalink.carapp.fauto.notify.MessagingScreen
@@ -56,6 +94,15 @@ import dev.caraalink.carapp.fauto.ui.theme.CarTheme
 import dev.caraalink.carapp.fauto.ui.theme.LocalCarDimens
 import dev.caraalink.carapp.fauto.ui.theme.LocalCarIconShape
 import dev.caraalink.carapp.fauto.ui.theme.carIconShape
+import dev.caraalink.carapp.templates.ClickableItem
+import dev.caraalink.carapp.templates.NavPlaceMatcher
+import dev.caraalink.carapp.templates.TemplateClickables
+import dev.caraalink.carapp.templates.isSet
+import dev.caraalink.carapp.templates.maneuverVector
+import dev.caraalink.carapp.templates.rememberLoadedCarIcon
+import dev.caraalink.carapp.templates.resolve
+import dev.caraalink.carapp.templates.standardIcon
+import java.util.Locale
 
 /**
  * Everything on the car screen that doesn't depend on how it reaches the car: the app list,
@@ -80,6 +127,10 @@ class CarRuntime(
     val ui = CarUiState()
     override val icons = IconLoader(context, this)
     private val main = Handler(Looper.getMainLooper())
+
+    init {
+        ui.recentAppIds.addAll(settings.recentApps.distinct().take(MAX_RECENT_APPS))
+    }
 
     /** Hosted car app connections by entry id. */
     private val connections = mutableStateMapOf<String, CarAppConnection>()
@@ -111,6 +162,15 @@ class CarRuntime(
     override var screenWidthDp by mutableIntStateOf(1280)
     override var screenHeightDp by mutableIntStateOf(720)
     override var densityDpi by mutableIntStateOf(160)
+
+    /** Updates the display metrics hosted apps and the UI see, notifying running apps only on change. */
+    fun updateDisplayConfig(widthDp: Int, heightDp: Int, densityDpi: Int) {
+        if (screenWidthDp == widthDp && screenHeightDp == heightDp && this.densityDpi == densityDpi) return
+        screenWidthDp = widthDp
+        screenHeightDp = heightDp
+        this.densityDpi = densityDpi
+        configurationChanged()
+    }
     /**
      * Render a projected app's live map on the dashboard's map card (not just a button). Only the
      * real car screen sets this; the phone's small preview thumbnails leave it off so they don't each
@@ -310,17 +370,24 @@ class CarRuntime(
         override fun onReceive(context: Context, intent: Intent) = refreshApps()
     }
 
-    fun start() {
-        running += this
-        // Messages, directions and now playing all need the listener bound: make sure it is.
-        CarNotificationListener.rebind(context)
+    /** Routes notification-listener messages to this runtime's notice/history state. */
+    private fun installNotificationSink() {
         CarNotificationListener.sink = { m ->
             if (!m.group || settings.groupMessages) {
-                remember(m.title, m.text, m.icon, m.actions)
-                if (settings.messageBanners) notice(m.title, m.text, m.icon, 10_000, m.actions, message = true)
-                if (settings.readMessagesAloud) m.readAloud()
+                remember(m.title, m.text, m.icon, m.actions, sourceLabel = m.appLabel, sourceIcon = m.appIcon)
+                if (settings.messageBanners) notice(m.title, m.text, m.icon, 10_000, m.actions, message = true, sourceLabel = m.appLabel, sourceIcon = m.appIcon)
+                if (settings.readMessagesAloud) m.announce()
             }
         }
+    }
+
+    fun start() {
+        val first = running.isEmpty()
+        running += this
+        // Messages, directions and now playing all need the listener bound: enable its component
+        // only while a runtime is alive, so the system doesn't keep our process bound afterwards.
+        if (first) CarNotificationListener.enable(context)
+        installNotificationSink()
         seedNotificationHistory()
         scope.launch { CarNotificationListener.changes.collect { seedNotificationHistory() } }
         applyScreenSettings()
@@ -386,26 +453,45 @@ class CarRuntime(
                             })
                         }
                     }
-                    val title = if (last.sender.isNotEmpty() && last.sender != c.title) "${c.title} · ${last.sender}" else c.title
-                    remember(title, last.text, c.icon, actions, unseen = false)
+                    val title = if (last.sender.isNotEmpty() && last.sender != c.title) "${c.title} · ${last.sender}" else c.title.ifEmpty { c.appLabel }
+                    remember(title, last.text, c.icon, actions, unseen = false, sourceLabel = c.appLabel, sourceIcon = c.appIcon)
                 }
             }
         }
     }
 
     fun stop() {
+        navPlaceGeneration++
+        navPlaceJob?.cancel()
+        navPlaceJob = null
         running.remove(this)
-        CarNotificationListener.sink = null
         runCatching { context.unregisterReceiver(packageReceiver) }
-        settings.unregisterListener(settingsListener)
-        connections.values.forEach { it.release() }
-        connections.clear()
-        finished.clear()
-        clusterConnections.values.forEach { it.release() }
-        clusterConnections.clear()
+        runCatching { settings.unregisterListener(settingsListener) }
+        // Every teardown step is isolated: one failing release must not skip the others.
+        runCatching { connections.values.toList().forEach { runCatching { it.release() } } }
+        runCatching { connections.clear() }
+        runCatching { finished.clear() }
+        runCatching { clusterConnections.values.toList().forEach { runCatching { it.release() } } }
+        runCatching { clusterConnections.clear() }
+        runCatching { voiceAssistant?.release() }
+        voiceAssistant = null
+        runCatching { ui.assistantVoice = false }
         // Ending the car screen must silence media too, not just drop the controllers.
-        if (ownsMedia) media.release() else media.pauseAll()
-        CarNotificationListener.instance?.stopSpeaking()
+        runCatching { if (ownsMedia) media.release() else media.pauseAll() }
+        val remaining = running.lastOrNull()
+        if (remaining != null) {
+            // Another runtime is still active: hand the notification sink (and speech) back to it.
+            runCatching { remaining.installNotificationSink() }
+        } else {
+            // Last runtime gone: clear the sink, free the listener's speech engine, then ask the
+            // live service to unbind (keeps notification access granted; next runtime rebinds
+            // without disabling the component, which revokes access on some OEM ROMs).
+            runCatching { CarNotificationListener.sink = null }
+            runCatching { CarNotificationListener.instance?.stopSpeaking() }
+            runCatching { CarNotificationListener.instance?.shutdown() }
+            runCatching { CarNotificationListener.disable() }
+            runCatching { dev.caraalink.carapp.templates.clearTemplateIconCache() }
+        }
     }
 
     /** Rescans car apps (package manager work and icons on a background thread). */
@@ -560,6 +646,9 @@ class CarRuntime(
         }
         ui.apps.clear()
         ui.apps.addAll(entries)
+        val recentBefore = ui.recentAppIds.toList()
+        ui.recentAppIds.removeAll { id -> ui.apps.none { it.id == id && it.kind != CarAppKind.EXIT } }
+        if (ui.recentAppIds.toList() != recentBefore) settings.recentApps = ui.recentAppIds.toList()
         // Restore the preferred map and media app, so the dashboard isn't empty. While the current one
         // is still visible keep it (e.g. navigation is in progress).
         val nav = entries.filter { it.isNav && it.id !in finished }
@@ -567,7 +656,6 @@ class CarRuntime(
             val preferred = settings.lastNavApp ?: settings.homeNavApp
             ui.activeNavAppId = (
                 nav.firstOrNull { it.packageName == preferred }
-                    ?: nav.firstOrNull { it.packageName == HOME_NAV_PACKAGE }
                     ?: nav.firstOrNull()
                 )?.id
         }
@@ -597,12 +685,246 @@ class CarRuntime(
     /** Navigates to [place] in the car's navigation app (geo: query), or false without one. */
     fun navigateTo(place: String): Boolean {
         val nav = ui.navApp() ?: return false
-        val uri = "geo:0,0?q=" + android.net.Uri.encode(place)
         val conn = connection(nav.id) ?: return false
+        val homeLabel = context.getString(R.string.nav_place_home)
+        val workLabel = context.getString(R.string.nav_place_work)
+        // A newer navigate request (or stop) makes any pending place watcher stale.
+        navPlaceJob?.cancel()
+        navPlaceJob = null
+        val generation = ++navPlaceGeneration
+
+        val existingTemplate = conn.template
+        val readyTemplate = if (conn.status == dev.caraalink.carapp.CarAppConnection.Status.READY) existingTemplate else null
+        val readyClicks = readyTemplate?.let { TemplateClickables.extract(it) }.orEmpty()
+        val currentMatch = if (conn.info.isNavigation && readyTemplate != null) {
+            readyClicks.firstOrNull { NavPlaceMatcher.matches(it.label, place, homeLabel, workLabel) }
+        } else null
+
+        navDebugReset(
+            "navigateTo place='$place' navId=${nav.id} status=${conn.status} isNav=${conn.info.isNavigation} " +
+                "template=${existingTemplate?.javaClass?.simpleName} templateId=${conn.templateId} " +
+                "labels=${navLabelsWithMatch(existingTemplate, place, homeLabel, workLabel)}"
+        )
+
+        if (conn.info.isNavigation && currentMatch != null && readyTemplate != null) {
+            // The app already shows the matching saved place (e.g. "My places" open on the
+            // dashboard map card). Do NOT send ACTION_NAVIGATE: onNewIntent races the old
+            // template and can navigate to the wrong screen. Just show the app fullscreen and
+            // let the watcher click the settled current template's row.
+            Log.d(TAG, "nav place: current template already matches '${currentMatch.label}' for '$place'")
+            navDebug("navigateTo branch: current template matches '${currentMatch.label}' -> skip ACTION_NAVIGATE")
+            ui.activeNavAppId = nav.id
+            showApp(nav.id)
+            navPlaceJob = scope.launch {
+                try {
+                    watchNavPlace(conn, place, homeLabel, workLabel, generation, staleTemplate = null, initialMatch = currentMatch)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.d(TAG, "nav place watcher failed: $e")
+                }
+            }
+            return true
+        }
+
+        val staleTemplate = existingTemplate
+        navDebug("navigateTo branch: no current match -> send ACTION_NAVIGATE stale=${staleTemplate?.javaClass?.simpleName}")
+        val uri = "geo:0,0?q=" + android.net.Uri.encode(place)
         conn.connect(Intent(CarContext.ACTION_NAVIGATE).setData(android.net.Uri.parse(uri)))
         ui.activeNavAppId = nav.id
-        ui.screen = CarScreen.App(nav.id)
+        showApp(nav.id)
+        if (conn.info.isNavigation) {
+            navPlaceJob = scope.launch {
+                try {
+                    watchNavPlace(conn, place, homeLabel, workLabel, generation, staleTemplate, initialMatch = null)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.d(TAG, "nav place watcher failed: $e")
+                }
+            }
+        }
         return true
+    }
+
+    private var navPlaceJob: Job? = null
+    private var navPlaceGeneration = 0
+
+    private fun navDebug(msg: String) {
+        runCatching { java.io.File(context.filesDir, NAV_DEBUG_FILE).appendText("${System.currentTimeMillis()} $msg\n") }
+    }
+
+    private fun navDebugReset(msg: String) {
+        runCatching { java.io.File(context.filesDir, NAV_DEBUG_FILE).writeText("${System.currentTimeMillis()} $msg\n") }
+    }
+
+    private fun navLabels(template: Template?): String =
+        if (template == null) "[]" else runCatching {
+            TemplateClickables.extract(template).joinToString(prefix = "[", postfix = "]") { it.label }
+        }.getOrElse { "[extract-error:$it]" }
+
+    private fun navLabelsWithMatch(template: Template?, place: String, homeLabel: String, workLabel: String): String =
+        if (template == null) "[]" else runCatching {
+            TemplateClickables.extract(template).joinToString(prefix = "[", postfix = "]") { item ->
+                "${item.label}->${NavPlaceMatcher.matches(item.label, place, homeLabel, workLabel)}"
+            }
+        }.getOrElse { "[extract-error:$it]" }
+
+    private suspend fun watchNavPlace(
+        conn: CarAppConnection,
+        place: String,
+        homeLabel: String,
+        workLabel: String,
+        generation: Int,
+        staleTemplate: Template?,
+        initialMatch: ClickableItem?,
+    ) {
+        val navId = idOf(conn) ?: return
+        fun alive() = generation == navPlaceGeneration && !conn.isReleased &&
+            conn.status == dev.caraalink.carapp.CarAppConnection.Status.READY && connections[navId] === conn
+        navDebug(
+            "watch start place='$place' currentPath=${initialMatch != null} initialMatch=${initialMatch?.label} " +
+                "stale=${staleTemplate?.javaClass?.simpleName} status=${conn.status} template=${conn.template?.javaClass?.simpleName} " +
+                "id=${conn.templateId} labels=${navLabels(conn.template)}"
+        )
+
+        if (initialMatch == null) {
+            // Wait for the app's reply to the geo intent; skip the stale template that was on
+            // screen before the intent so old rows/actions aren't clicked.
+            val found = withTimeoutOrNull(NAV_PLACE_WAIT_MS) {
+                snapshotFlow { conn.template }
+                    .filterNotNull()
+                    .onEach { navDebug("place-wait template=${it.javaClass.simpleName} id=${conn.templateId} labels=${navLabels(it)}") }
+                    .let { flow -> if (staleTemplate != null) flow.dropWhile { it === staleTemplate } else flow }
+                    .mapNotNull { template ->
+                        val match = TemplateClickables.extract(template)
+                            .firstOrNull { NavPlaceMatcher.matches(it.label, place, homeLabel, workLabel) }
+                        if (match != null) template else null
+                    }
+                    .first()
+            }
+            if (found == null) {
+                navDebug("place-wait timeout: no saved place matched '$place' within ${NAV_PLACE_WAIT_MS} ms")
+                Log.d(TAG, "nav place: no saved place matched '$place' within ${NAV_PLACE_WAIT_MS} ms")
+                return
+            }
+            navDebug("place-wait result template=${found.javaClass.simpleName} id=${conn.templateId}")
+        }
+
+        // Let the fullscreen switch/new screen settle, then re-resolve the matching clickable
+        // from the template present right before the click: a refresh or transition during the
+        // delay must not leave us clicking a stale delegate.
+        delay(NAV_PLACE_SETTLE_MS)
+        navDebug(
+            "place-settle done: alive=${alive()} status=${conn.status} template=${conn.template?.javaClass?.simpleName} " +
+                "id=${conn.templateId} labels=${navLabels(conn.template)}"
+        )
+        if (!alive()) return
+        val template = conn.template ?: return
+        val item = TemplateClickables.extract(template)
+            .firstOrNull { NavPlaceMatcher.matches(it.label, place, homeLabel, workLabel) }
+        navDebug(
+            "place-re-resolve: found=${item?.label} delegate=${item?.delegate != null} " +
+                "template=${template.javaClass.simpleName} id=${conn.templateId} labels=${navLabels(template)}"
+        )
+        if (item == null) {
+            navDebug("place-re-resolve: matching place disappeared before click")
+            Log.d(TAG, "nav place: matching place disappeared before click")
+            return
+        }
+        if (item.delegate.isParkedOnly && driving) {
+            navDebug("place skip parked-only '${item.label}' while driving")
+            Log.d(TAG, "nav place: '${item.label}' is parked-only while driving")
+            notice(context.getString(R.string.notif_parked_only_title), context.getString(R.string.notif_parked_only_text))
+            return
+        }
+        if (!alive()) return
+        val clickedTemplate = template
+        val clickedId = conn.templateId
+        navDebug("place click attempt label='${item.label}' template=${template.javaClass.simpleName} id=$clickedId delegate=${item.delegate}")
+        conn.click(item.delegate)
+        Log.d(TAG, "nav place: clicked '${item.label}' for '$place'")
+
+        // Wait for a screen after the one the place was clicked on: a refresh of the old screen
+        // (same templateId) must not immediately trigger a stale route-start action.
+        val startFound = withTimeoutOrNull(NAV_ROUTE_START_WAIT_MS) {
+            snapshotFlow { conn.template to conn.templateId }
+                .filter { it.first != null }
+                .onEach { (t, id) ->
+                    navDebug("route-wait template=${t?.javaClass?.simpleName} id=$id labels=${navLabels(t)}")
+                }
+                .dropWhile { (t, id) -> t === clickedTemplate && id == clickedId }
+                .filter { (_, id) -> clickedId == null || id != clickedId }
+                .mapNotNull { (t, id) ->
+                    val current = t ?: return@mapNotNull null
+                    val hasStart = TemplateClickables.extract(current)
+                        .any { NavPlaceMatcher.isRouteStart(it.label) }
+                    if (hasStart) current to id else null
+                }
+                .first()
+        }
+        if (startFound == null) {
+            navDebug("route-wait timeout after ${NAV_ROUTE_START_WAIT_MS} ms")
+            Log.d(TAG, "nav place: no route-start action within ${NAV_ROUTE_START_WAIT_MS} ms")
+            return
+        }
+        val (startTemplate, startId) = startFound
+        navDebug("route-wait startFound template=${startTemplate.javaClass.simpleName} id=$startId labels=${navLabels(startTemplate)}")
+
+        // The route-preview template can arrive before the app has finished switching to it:
+        // wait for it to settle, then re-resolve the route-start clickable from the current
+        // template and make sure it is still the route preview (not the old matched screen).
+        delay(NAV_ROUTE_SETTLE_MS)
+        navDebug(
+            "route-settle done: alive=${alive()} status=${conn.status} template=${conn.template?.javaClass?.simpleName} " +
+                "id=${conn.templateId} labels=${navLabels(conn.template)}"
+        )
+        if (!alive()) return
+        val currentTemplate = conn.template ?: return
+        val currentId = conn.templateId
+        if (currentTemplate === clickedTemplate || (clickedId != null && currentId == clickedId)) {
+            navDebug("route-settle: reverted to old screen template=${currentTemplate.javaClass.simpleName} id=$currentId")
+            Log.d(TAG, "nav place: route-start screen reverted before click")
+            return
+        }
+        if (currentTemplate !== startTemplate && (startId == null || currentId != startId)) {
+            navDebug("route-settle: screen changed template=${currentTemplate.javaClass.simpleName} id=$currentId startId=$startId")
+            Log.d(TAG, "nav place: route-start screen changed before click")
+            return
+        }
+        val start = TemplateClickables.extract(currentTemplate)
+            .firstOrNull { NavPlaceMatcher.isRouteStart(it.label) }
+        navDebug(
+            "route-re-resolve: found=${start?.label} delegate=${start?.delegate != null} " +
+                "template=${currentTemplate.javaClass.simpleName} id=$currentId labels=${navLabels(currentTemplate)}"
+        )
+        if (start == null) {
+            navDebug("route-re-resolve: route-start action disappeared before click")
+            Log.d(TAG, "nav place: route-start action disappeared before click")
+            return
+        }
+        if (start.delegate.isParkedOnly && driving) {
+            navDebug("route skip parked-only '${start.label}' while driving")
+            Log.d(TAG, "nav place: route-start action '${start.label}' is parked-only while driving")
+            return
+        }
+        if (!alive()) return
+        navDebug("route click attempt label='${start.label}' template=${currentTemplate.javaClass.simpleName} id=$currentId delegate=${start.delegate}")
+        conn.click(start.delegate)
+        Log.d(TAG, "nav place: clicked route start '${start.label}'")
+
+        // Temporary: watch what the app sends for a few seconds after the programmatic
+        // route-start click (does navigation start, does it bounce back to places, ...).
+        navDebug("post-route-click watch start template=${conn.template?.javaClass?.simpleName} id=${conn.templateId}")
+        withTimeoutOrNull(NAV_POST_CLICK_WATCH_MS) {
+            snapshotFlow { conn.template to conn.templateId }
+                .distinctUntilChanged()
+                .onEach { (t, id) ->
+                    navDebug("post-route-click template=${t?.javaClass?.simpleName} id=$id labels=${navLabels(t)}")
+                }
+                .collect { }
+        }
+        navDebug("post-route-click watch end template=${conn.template?.javaClass?.simpleName} id=${conn.templateId} labels=${navLabels(conn.template)}")
     }
 
     /** A geo: link for the standalone navigation app to open as soon as it is on the car screen. */
@@ -679,7 +1001,23 @@ class CarRuntime(
     private fun idOf(conn: CarAppConnection): String? = connections.entries.firstOrNull { it.value === conn }?.key
 
     private fun show(conn: CarAppConnection) {
-        idOf(conn)?.let { ui.screen = CarScreen.App(it) }
+        idOf(conn)?.let(::showApp)
+    }
+
+    /** Shows an app screen and records it as the most recently used app. */
+    private fun showApp(id: String) {
+        if (id == EXIT_ID) return
+        val visibleIds = ui.apps.filter { it.kind != CarAppKind.EXIT }.mapTo(HashSet()) { it.id }
+        val recentBefore = ui.recentAppIds.toList()
+        ui.recentAppIds.removeAll { it !in visibleIds }
+        ui.screen = CarScreen.App(id)
+        if (id in visibleIds) {
+            ui.recentAppIds.remove(id)
+            ui.recentAppIds.add(0, id)
+            while (ui.recentAppIds.size > MAX_RECENT_APPS) ui.recentAppIds.removeAt(ui.recentAppIds.lastIndex)
+        }
+        val recentAfter = ui.recentAppIds.toList()
+        if (recentAfter != recentBefore) settings.recentApps = recentAfter
     }
 
     override fun acquireVisible(conn: CarAppConnection) {
@@ -712,16 +1050,22 @@ class CarRuntime(
     private var noticeSeq = 0L
 
     /** Keeps a notification (a message) for the notification centre. */
-    fun remember(title: String, text: String, icon: Bitmap?, actions: List<Pair<String, () -> Unit>>, unseen: Boolean = true) {
-        ui.history.add(0, CarNotice("h${++noticeSeq}", title, text, icon, actions))
+    fun remember(
+        title: String, text: String, icon: Bitmap?, actions: List<Pair<String, () -> Unit>>, unseen: Boolean = true,
+        sourceLabel: String = "", sourceIcon: Bitmap? = null,
+    ) {
+        ui.history.add(0, CarNotice("h${++noticeSeq}", title, text, icon, actions, sourceLabel = sourceLabel, sourceIcon = sourceIcon))
         while (ui.history.size > 30) ui.history.removeAt(ui.history.lastIndex)
         if (unseen && (ui.screen as? CarScreen.App)?.appId != NOTIFICATIONS_ID) ui.unseen++
     }
 
     override fun notice(title: String, text: String) { notice(title, text, null) }
 
-    fun notice(title: String, text: String, icon: Bitmap? = null, durationMs: Long = 4_000, actions: List<Pair<String, () -> Unit>> = emptyList(), message: Boolean = false) {
-        val n = CarNotice("n${++noticeSeq}", title, text, icon, actions, message = message)
+    fun notice(
+        title: String, text: String, icon: Bitmap? = null, durationMs: Long = 4_000, actions: List<Pair<String, () -> Unit>> = emptyList(),
+        message: Boolean = false, sourceLabel: String = "", sourceIcon: Bitmap? = null,
+    ) {
+        val n = CarNotice("n${++noticeSeq}", title, text, icon, actions, message = message, sourceLabel = sourceLabel, sourceIcon = sourceIcon)
         ui.notices.add(n)
         main.postDelayed({ ui.notices.remove(n) }, durationMs)
     }
@@ -757,18 +1101,15 @@ class CarRuntime(
                 }
                 else -> connection(app.id)?.connect()
             }
-            ui.screen = CarScreen.App(app.id)
-            ui.recentAppIds.remove(app.id)
-            ui.recentAppIds.add(0, app.id)
-            while (ui.recentAppIds.size > 6) ui.recentAppIds.removeAt(ui.recentAppIds.lastIndex)
+            showApp(app.id)
         }
 
         override fun goHome() { ui.screen = CarScreen.Dashboard }
         override fun openLauncher() { ui.screen = CarScreen.Launcher }
         override fun assistant() { this@CarRuntime.assistant() }
-        override fun mediaPlayPause() = media.playPause()
-        override fun mediaNext() = media.next()
-        override fun mediaPrevious() = media.previous()
+        override fun mediaPlayPause() = mediaTransport { media.playPause() }
+        override fun mediaNext() = mediaTransport { media.next() }
+        override fun mediaPrevious() = mediaTransport { media.previous() }
         override fun dismissNotice(notice: CarNotice) { ui.notices.remove(notice) }
         override fun answerCall() = Calls.answer(context)
         override fun endCall() = Calls.end(context)
@@ -777,28 +1118,296 @@ class CarRuntime(
         }
     }
 
+    /**
+     * Runs a media transport action. A fresh runtime has no target yet, so the first Play/Next/
+     * Previous lazily selects the preferred media app (making it the active connection) before
+     * delegating to the hub; existing playback/connection is left alone.
+     */
+    private fun mediaTransport(action: () -> Unit) {
+        if (media.activeApp == null && ui.nowPlaying == null) selectPreferredMediaApp()
+        action()
+    }
+
+    /** Lazily selects the active/last/first media app when there is no transport target yet. */
+    private fun selectPreferredMediaApp(): MediaApp? {
+        val preferred = listOfNotNull(
+            ui.app(ui.activeMediaAppId)?.takeIf { it.kind == CarAppKind.MEDIA },
+            ui.apps.firstOrNull { it.kind == CarAppKind.MEDIA && it.packageName == settings.lastMediaApp },
+        ) + ui.apps.filter { it.kind == CarAppKind.MEDIA }
+        for (entry in preferred.distinctBy { it.id }) {
+            val app = media.carApps.value.firstOrNull { it.packageName == entry.packageName }
+                ?: media.apps.value.firstOrNull { it.packageName == entry.packageName }
+                ?: continue
+            ui.activeMediaAppId = entry.id
+            settings.lastMediaApp = entry.packageName
+            media.select(app)
+            return app
+        }
+        return null
+    }
+
     /** The chosen assistant's package, or the phone's default assistant. */
     private fun assistantPackage(): String? = settings.assistantPackage ?: Assistants.phoneDefault(context)
 
+    // ------------------------------------------------------------------ built-in voice assistant
+
+    private var voiceAssistant: VoiceAssistantController? = null
+
+    private fun voiceAssistantController(): VoiceAssistantController =
+        voiceAssistant ?: VoiceAssistantController(context.applicationContext ?: context, scope, voiceHost).also {
+            voiceAssistant = it
+        }
+
+    private fun closeAssistantPanel() {
+        ui.assistantVoice = false
+    }
+
+    private fun activeMediaController(): MediaController? {
+        val manager = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager ?: return null
+        val sessions = runCatching {
+            manager.getActiveSessions(ComponentName(context, CarNotificationListener::class.java))
+        }.getOrNull() ?: return null
+        val candidates = sessions.filter { it.packageName != context.packageName }
+        return candidates.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+            ?: candidates.firstOrNull()
+    }
+
+    private fun mediaIsPlaying(controller: MediaController? = null): Boolean =
+        controller?.playbackState?.state == PlaybackState.STATE_PLAYING ||
+            ui.nowPlaying?.playing == true ||
+            media.playback.value?.playing == true
+
+    private fun normalizeAppQuery(text: String): String = text
+        .lowercase(Locale.ROOT)
+        .replace('ё', 'е')
+        .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+        .trim()
+        .replace(Regex("\\s+"), " ")
+
+    /** Maps common accusative/genitive forms to a canonical query used for synonym lookup. */
+    private fun canonicalAppQuery(q: String): String = q.split(' ').joinToString(" ") { word ->
+        when (word) {
+            "музыку", "музыки", "музыкой", "музыке" -> "музыка"
+            "карту", "карты", "картой", "карте" -> "карты"
+            "навигацию", "навигации", "навигацией" -> "навигация"
+            "настройки", "настроек", "настройками", "настройках" -> "настройки"
+            "уведомления", "уведомлений", "уведомлению" -> "уведомления"
+            "телефона", "телефону", "телефоном" -> "телефон"
+            "телеграма", "телеграме", "телеграмму" -> "телеграм"
+            "ютуба", "ютубе", "ютубом" -> "ютуб"
+            "плеера", "плееру", "плеером" -> "плеер"
+            else -> word
+        }
+    }
+
+    /** Word match for spoken inflections: same stem allowing trailing vowel endings. */
+    private fun appWordMatches(queryWord: String, labelWord: String): Boolean {
+        if (queryWord == labelWord) return true
+        if (queryWord.length < 4 || labelWord.length < 4) return false
+        val endings = "аяуюыеиоьй"
+        fun stem(w: String): String {
+            var s = w
+            while (s.length > 3 && s.last() in endings) s = s.dropLast(1)
+            return s
+        }
+        val qs = stem(queryWord)
+        val ls = stem(labelWord)
+        if (qs.length >= 3 && qs == ls) return true
+        return (queryWord.dropLast(1) == labelWord || labelWord.dropLast(1) == queryWord) &&
+            (queryWord.last() in endings || labelWord.last() in endings)
+    }
+
+    private val voiceHost = object : VoiceAssistantHost {
+        override fun navigate(destination: String, savedPlace: SavedPlace?): Boolean {
+            val dest = when {
+                destination.isNotBlank() -> destination.trim()
+                savedPlace == SavedPlace.HOME -> context.getString(R.string.nav_place_home)
+                savedPlace == SavedPlace.WORK -> context.getString(R.string.nav_place_work)
+                else -> return false
+            }
+            return this@CarRuntime.navigateTo(dest)
+        }
+
+        override fun media(command: MediaCommand, query: String?): Boolean {
+            if (command == MediaCommand.VOLUME_UP || command == MediaCommand.VOLUME_DOWN) {
+                val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+                return runCatching {
+                    audio.adjustStreamVolume(
+                        AudioManager.STREAM_MUSIC,
+                        if (command == MediaCommand.VOLUME_UP) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
+                        0,
+                    )
+                    true
+                }.getOrDefault(false)
+            }
+            val controller = activeMediaController()
+            if (controller != null) {
+                val controls = controller.transportControls ?: return false
+                return runCatching {
+                    when (command) {
+                        MediaCommand.PLAY -> {
+                            if (!mediaIsPlaying(controller)) controls.play()
+                            true
+                        }
+                        MediaCommand.PAUSE -> {
+                            controls.pause()
+                            true
+                        }
+                        MediaCommand.PLAY_PAUSE -> {
+                            if (mediaIsPlaying(controller)) controls.pause() else controls.play()
+                            true
+                        }
+                        MediaCommand.NEXT -> {
+                            controls.skipToNext()
+                            true
+                        }
+                        MediaCommand.PREVIOUS -> {
+                            controls.skipToPrevious()
+                            true
+                        }
+                        MediaCommand.PLAY_QUERY -> {
+                            val q = query?.trim().orEmpty()
+                            if (q.isEmpty()) return@runCatching false
+                            controls.playFromSearch(q, null)
+                            true
+                        }
+                        MediaCommand.VOLUME_UP, MediaCommand.VOLUME_DOWN -> false
+                    }
+                }.getOrDefault(false)
+            }
+            return when (command) {
+                MediaCommand.PLAY -> {
+                    if (mediaIsPlaying()) return true
+                    runCatching { mediaTransport { this@CarRuntime.media.playPause() }; true }.getOrDefault(false)
+                }
+                MediaCommand.PAUSE -> runCatching { mediaTransport { this@CarRuntime.media.pause() }; true }.getOrDefault(false)
+                MediaCommand.PLAY_PAUSE -> runCatching { mediaTransport { this@CarRuntime.media.playPause() }; true }.getOrDefault(false)
+                MediaCommand.NEXT -> runCatching { mediaTransport { this@CarRuntime.media.next() }; true }.getOrDefault(false)
+                MediaCommand.PREVIOUS -> runCatching { mediaTransport { this@CarRuntime.media.previous() }; true }.getOrDefault(false)
+                MediaCommand.PLAY_QUERY, MediaCommand.VOLUME_UP, MediaCommand.VOLUME_DOWN -> false
+            }
+        }
+
+        override fun openApp(query: String): String? {
+            val q = normalizeAppQuery(query)
+            if (q.isEmpty()) return null
+            val canonical = canonicalAppQuery(q)
+            val all = (ui.apps + ui.availableApps).distinctBy { it.id }
+                .filter { it.kind != CarAppKind.EXIT && it.id != EXIT_ID }
+            fun findByText(vararg needles: String): CarAppEntry? {
+                for (needle in needles) {
+                    all.firstOrNull {
+                        normalizeAppQuery(it.label).contains(needle) ||
+                            it.packageName.lowercase(Locale.ROOT).contains(needle)
+                    }?.let { return it }
+                }
+                return null
+            }
+            fun synonymFor(key: String): CarAppEntry? = when (key) {
+                "настройки", "настройки авто", "настроек", "settings" -> ui.app(SETTINGS_ID)
+                "уведомления", "уведомлений", "notifications" -> ui.app(NOTIFICATIONS_ID)
+                "телефон", "телефона", "звонки", "phone", "calls" -> ui.app(PHONE_ID)
+                "карты", "карта", "карту", "навигация", "навигацию", "навигатор",
+                "яндекс карты", "яндекс карта", "яндекс карту",
+                "maps", "navigation", "navigator", "yandex maps" -> ui.navApp()
+                "музыка", "музыку", "музыки", "плеер", "яндекс музыка", "яндекс музыку",
+                "music", "player", "yandex music" ->
+                    ui.app(ui.activeMediaAppId)?.takeIf { it.kind == CarAppKind.MEDIA }
+                        ?: all.firstOrNull { it.kind == CarAppKind.MEDIA }
+                "телеграм", "телеграмм", "телеграма", "телеграме", "telegram", "тг", "tg" ->
+                    findByText("telegram", "телеграм", "org.telegram")
+                "вк", "vk", "вконтакте" -> findByText("вконтакте", "vk", "vkontakte")
+                "ютуб", "ютуба", "youtube" -> findByText("youtube", "ютуб")
+                "2гис", "2 гис", "2gis" -> findByText("2гис", "2gis")
+                else -> null
+            }
+            if (q == "приложения" || q == "все приложения" || q == "apps" || q == "all apps") {
+                actions.openLauncher()
+                return context.getString(R.string.car_desktop)
+            }
+            fun labelMatch(key: String): CarAppEntry? =
+                all.firstOrNull { normalizeAppQuery(it.label) == key }
+                    ?: all.firstOrNull { key.length >= 2 && normalizeAppQuery(it.label).startsWith(key) }
+                    ?: all.firstOrNull { key.length >= 3 && normalizeAppQuery(it.label).contains(key) }
+                    ?: all.firstOrNull { key.length >= 3 && it.packageName.lowercase(Locale.ROOT).contains(key) }
+                    ?: run {
+                        val queryWords = key.split(' ').filter { it.isNotBlank() }
+                        if (queryWords.isEmpty()) null else all.firstOrNull { entry ->
+                            val labelWords = normalizeAppQuery(entry.label).split(' ').filter { it.isNotBlank() }
+                            labelWords.isNotEmpty() && queryWords.all { qw ->
+                                labelWords.any { lw -> appWordMatches(qw, lw) }
+                            }
+                        }
+                    }
+            val entry = synonymFor(q)
+                ?: (if (canonical != q) synonymFor(canonical) else null)
+                ?: labelMatch(q)
+                ?: (if (canonical != q) labelMatch(canonical) else null)
+            if (entry == null) return null
+            actions.openApp(entry)
+            return entry.label
+        }
+
+        override fun reply(text: String): Boolean {
+            val listener = CarNotificationListener.instance ?: return false
+            val conversation = runCatching { listener.conversations().firstOrNull { it.canReply } }.getOrNull() ?: return false
+            return runCatching { listener.reply(conversation, text) }.getOrDefault(false)
+        }
+
+        override fun placeCall(contact: ContactEntry): Boolean {
+            if (contact.number.isBlank()) return false
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) !=
+                PackageManager.PERMISSION_GRANTED
+            ) return false
+            return runCatching {
+                val intent = Intent(Intent.ACTION_CALL, Uri.parse("tel:" + Uri.encode(contact.number)))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+                true
+            }.getOrDefault(false)
+        }
+
+        override fun speakReply(text: String, onComplete: () -> Unit): Boolean {
+            val listener = CarNotificationListener.instance ?: return false
+            return runCatching {
+                listener.speakAssistantReply(text) { onComplete() }
+                true
+            }.getOrDefault(false)
+        }
+
+        override fun stopSpeech() {
+            runCatching { CarNotificationListener.instance?.stopAssistantSpeech() }
+        }
+
+        override fun closeAssistantPanel() {
+            this@CarRuntime.closeAssistantPanel()
+        }
+
+        override fun openAssistantOnPhone() {
+            this@CarRuntime.openAssistantVoiceOnPhone()
+        }
+    }
+
     /**
-     * Steering-wheel voice button or the rail's mic. An assistant with a car app (Lapin, for example)
-     * opens on the car screen and is asked to listen with ACTION_VOICE_COMMAND; any other assistant
-     * opens on the phone.
+     * Steering-wheel voice button or the rail's mic. Always opens the built-in voice panel on the
+     * car screen; "Open on phone" can still start an external assistant on the phone.
      */
     fun assistant() {
         onAssistant?.invoke()
         val pkg = assistantPackage()
+        ui.assistantAppId = null
+        ui.assistantVoicePackage = pkg
+        ui.assistantVoiceSession += 1
+        ui.assistantVoice = true
+        voiceAssistantController().startSession()
+    }
+
+    /** The voice panel's "Open on phone": explicitly starts the phone assistant, or says it can't. */
+    fun openAssistantVoiceOnPhone() {
+        ui.assistantVoice = false
+        val pkg = ui.assistantVoicePackage
         if (pkg == null) {
             notice(context.getString(R.string.notif_assistant_title), context.getString(R.string.notif_assistant_choose_text))
-            return
-        }
-        val entry = ui.apps.firstOrNull { it.packageName == pkg && it.kind != CarAppKind.MEDIA && it.kind != CarAppKind.NAVIGATION }
-        val conn = entry?.let { connection(it.id) }
-        if (entry != null && conn != null) {
-            // Like Android Auto's assistant: a bar over whatever is on screen, not the app full screen. Set before
-            // the intent goes out: the app may open the microphone before the bar is drawn (see openMicrophone).
-            if ((ui.screen as? CarScreen.App)?.appId != entry.id) ui.assistantAppId = entry.id
-            conn.connect(Intent(Intent.ACTION_VOICE_COMMAND).setComponent(conn.info.service))
             return
         }
         val label = Assistants.label(context, pkg) ?: pkg
@@ -814,6 +1423,11 @@ class CarRuntime(
 
     /** Back key from the car. */
     fun back() {
+        if (ui.assistantVoice) {
+            voiceAssistant?.dismiss()
+            ui.assistantVoice = false
+            return
+        }
         if (ui.assistantAppId != null) { ui.assistantAppId = null; return }
         if (screenBack?.invoke() == true) return
         when (val s = ui.screen) {
@@ -845,10 +1459,10 @@ class CarRuntime(
                         when (app.kind) {
                             CarAppKind.MEDIA -> {
                                 val m = mediaApps.firstOrNull { it.packageName == app.packageName }
-                                if (m != null) media.Screen(m, ui.drivingRestricted, mod)
+                                if (m != null) media.Screen(m, ui.drivingRestricted, mod) { ui.screen = CarScreen.Dashboard }
                             }
                             CarAppKind.MESSAGING -> MessagingScreen(app, ui.drivingRestricted, this, mod)
-                            CarAppKind.PHONE -> PhoneScreen(this, ui.shellLayout == Settings.LAYOUT_DUSK, mod)
+                            CarAppKind.PHONE -> PhoneScreen(this, mod)
                             CarAppKind.SETTINGS -> CarSettingsScreen(settings, this, mod)
                             CarAppKind.NOTIFICATIONS -> NotificationsScreen(ui, mod)
                             CarAppKind.PHONE_SCREEN, CarAppKind.STANDALONE, CarAppKind.PROJECTED,
@@ -871,10 +1485,32 @@ class CarRuntime(
                         if (entry != null && conn != null) {
                             AssistantBar(entry, conn, this, mod,
                                 onClose = { ui.assistantAppId = null },
-                                onExpand = { ui.assistantAppId = null; ui.screen = CarScreen.App(entry.id) })
+                                onExpand = { ui.assistantAppId = null; showApp(entry.id) })
+                        } else if (ui.assistantVoice) {
+                            AssistantVoiceBar(voiceAssistantController(), mod, onClose = { closeAssistantPanel() })
                         }
                     },
                     modifier = modifier,
+                    tripIcon = { icon, monochromeTint, pkg, maneuverType ->
+                        val night = ui.night
+                        val loaded = rememberLoadedCarIcon(icon, 96, night, pkg) { i, sizePx -> icons.load(i, sizePx, pkg) }
+                        if (loaded != null) {
+                            val scheme = MaterialTheme.colorScheme
+                            val ownTint = if (icon.tint.isSet()) icon.tint.resolve(scheme, LocalContentColor.current) else null
+                            val isVectorResource = icon.icon?.type == IconCompat.TYPE_RESOURCE
+                            val filter = (ownTint ?: if (isVectorResource) monochromeTint else null)?.let { ColorFilter.tint(it) }
+                            Image(
+                                loaded,
+                                null,
+                                Modifier.size(28.dp),
+                                contentScale = ContentScale.Fit,
+                                colorFilter = filter,
+                            )
+                        } else {
+                            val vector = standardIcon(icon.type) ?: maneuverVector(maneuverType)
+                            Icon(vector, null, tint = monochromeTint, modifier = Modifier.size(28.dp))
+                        }
+                    },
                 )
             }
         }
@@ -882,6 +1518,13 @@ class CarRuntime(
 
     companion object {
         private const val TAG = "AareRuntime"
+        private const val NAV_PLACE_WAIT_MS = 8_000L
+        private const val NAV_ROUTE_START_WAIT_MS = 6_000L
+        private const val NAV_PLACE_SETTLE_MS = 250L
+        private const val NAV_ROUTE_SETTLE_MS = 1_000L
+        private const val NAV_POST_CLICK_WATCH_MS = 4_000L
+        private const val NAV_DEBUG_FILE = "nav_debug.txt"
+        private const val MAX_RECENT_APPS = 6
         fun carId(app: CarAppInfo) = "car:${app.service.flattenToShortString()}"
         fun mediaId(pkg: String) = "media:$pkg"
         fun messagingId(pkg: String) = "messages:$pkg"
@@ -895,7 +1538,6 @@ class CarRuntime(
         const val SETTINGS_ID = "car-settings"
         const val NOTIFICATIONS_ID = "notifications"
         const val EXIT_ID = "exit-to-car"
-        private const val HOME_NAV_PACKAGE = "com.google.android.apps.maps"
 
         /** Started runtimes, oldest first. Main thread. */
         private val running = ArrayList<CarRuntime>()

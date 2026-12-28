@@ -3,15 +3,20 @@ package dev.caraalink.carapp.fauto.ui.car
 import android.text.format.DateUtils
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -28,23 +34,34 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.caraalink.R
 import dev.caraalink.carapp.fauto.media.Pill
+import kotlinx.coroutines.delay
 import dev.caraalink.carapp.fauto.media.Placeholder
 import dev.caraalink.carapp.fauto.notify.CarNotificationListener
 import dev.caraalink.ui.AppPermissions
 
 /** The notification centre: the latest messages, newest first, with their actions. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun NotificationsScreen(ui: CarUiState, modifier: Modifier) {
     LaunchedEffect(Unit) { ui.unseen = 0 }
@@ -57,10 +74,36 @@ internal fun NotificationsScreen(ui: CarUiState, modifier: Modifier) {
         }
     }
     val driving = ui.drivingRestricted
+    val palette = remember(ui.shellStyle, ui.night) { paletteFor(ui.shellStyle, ui.night).forClassic() }
+    // Key-triggered focus restoration: when a close button is activated by the rotary controller or
+    // D-pad, focus moves to the neighbouring card's close button after this one is removed.
+    var focusedDismissKey by remember { mutableStateOf<String?>(null) }
+    var pendingFocusKey by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(pendingFocusKey) {
+        if (pendingFocusKey != null) {
+            delay(500)
+            if (pendingFocusKey != null) pendingFocusKey = null
+        }
+    }
+    val dismiss: (CarNotice) -> Unit = { n ->
+        val index = ui.history.indexOfFirst { it.key == n.key }
+        if (index >= 0) {
+            val nextKey = if (focusedDismissKey == n.key) {
+                ui.history.getOrNull(index + 1)?.key ?: ui.history.getOrNull(index - 1)?.key
+            } else {
+                null
+            }
+            ui.history.removeAt(index)
+            if (focusedDismissKey == n.key) {
+                focusedDismissKey = null
+                pendingFocusKey = nextKey
+            }
+        }
+    }
     if (!CarNotificationListener.accessGranted(context)) {
         Placeholder(
             stringResource(R.string.notif_no_access), loading = false, icon = Icons.Rounded.Notifications,
-            modifier = modifier.background(MaterialTheme.colorScheme.background),
+            modifier = modifier.background(palette.bg),
             action = {
                 Pill(
                     stringResource(R.string.permission_open_notification_access), selected = true,
@@ -72,42 +115,172 @@ internal fun NotificationsScreen(ui: CarUiState, modifier: Modifier) {
     }
     if (ui.history.isEmpty()) {
         Placeholder(stringResource(R.string.notif_empty), loading = false, icon = Icons.Rounded.Notifications,
-            modifier = modifier.background(MaterialTheme.colorScheme.background))
+            modifier = modifier.background(palette.bg))
         return
     }
     LazyColumn(
-        modifier.background(MaterialTheme.colorScheme.background),
+        modifier.background(palette.bg),
         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.notif_title), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-                Pill(stringResource(R.string.notif_clear_all), selected = false, onClick = { ui.history.clear() })
+                Pill(stringResource(R.string.notif_clear_all), selected = false, onClick = {
+                    focusedDismissKey = null
+                    pendingFocusKey = null
+                    ui.history.clear()
+                })
             }
         }
         items(ui.history, key = { it.key }) { n ->
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val icon = n.icon
-                    if (icon != null) Image(icon.asImageBitmap(), null, Modifier.size(44.dp).clip(CircleShape))
-                    else Box(Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer))
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(n.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        // While driving the text stays hidden: it can be read aloud.
-                        Text(if (driving) stringResource(R.string.notif_new_message_placeholder) else n.text, style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val dismissFocus = remember(n.key) { FocusRequester() }
+            NotificationCard(
+                n, driving, palette,
+                dismissFocus = dismissFocus,
+                requestDismissFocus = pendingFocusKey == n.key,
+                onDismissFocusRequested = { if (pendingFocusKey == n.key) pendingFocusKey = null },
+                onDismissFocusChanged = { focused ->
+                    if (focused) {
+                        if (CarFocusVisibility.keyInput) focusedDismissKey = n.key
+                    } else if (focusedDismissKey == n.key) {
+                        focusedDismissKey = null
                     }
-                    Text(DateUtils.getRelativeTimeSpanString(n.timeMs, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS,
-                        DateUtils.FORMAT_ABBREV_RELATIVE).toString(), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (n.actions.isNotEmpty()) {
-                    Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        n.actions.forEach { (label, act) -> Pill(label, selected = false, onClick = act) }
+                },
+                onDismiss = { dismiss(n) },
+            )
+        }
+    }
+}
+
+/** One notification in the centre: source app bar, title/preview, and actions. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NotificationCard(
+    n: CarNotice,
+    driving: Boolean,
+    palette: HybridPalette,
+    dismissFocus: FocusRequester,
+    requestDismissFocus: Boolean,
+    onDismissFocusRequested: () -> Unit,
+    onDismissFocusChanged: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val shape = RoundedCornerShape(24.dp)
+    val time = DateUtils.getRelativeTimeSpanString(
+        n.timeMs, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE,
+    ).toString()
+    val hasSource = n.sourceLabel.isNotBlank() || n.sourceIcon != null
+    val sourceLabel = when {
+        n.sourceLabel.isNotBlank() -> n.sourceLabel
+        n.sourceIcon != null -> stringResource(R.string.notif_unknown_app)
+        else -> ""
+    }
+    LaunchedEffect(requestDismissFocus) {
+        if (requestDismissFocus) {
+            runCatching { dismissFocus.requestFocus() }
+            onDismissFocusRequested()
+        }
+    }
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(shape)
+            .background(palette.card)
+            .border(1.dp, palette.line, shape)
+            .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 16.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (hasSource) {
+                if (n.sourceIcon != null) {
+                    Image(
+                        n.sourceIcon.asImageBitmap(), null,
+                        Modifier.size(20.dp).clip(RoundedCornerShape(5.dp)),
+                        contentScale = ContentScale.Crop,
+                    )
+                } else {
+                    Box(
+                        Modifier.size(20.dp).clip(RoundedCornerShape(5.dp)).background(palette.card2),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.Notifications, null, tint = palette.muted, modifier = Modifier.size(14.dp))
                     }
                 }
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    sourceLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            Text(
+                time,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.muted,
+                maxLines = 1,
+                softWrap = false,
+            )
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier.size(48.dp)
+                    .clip(CircleShape)
+                    .carFocusHighlight(CircleShape)
+                    .focusRequester(dismissFocus)
+                    .onFocusChanged { onDismissFocusChanged(it.isFocused) }
+                    .clickable(role = Role.Button, onClick = onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier.size(40.dp)
+                        .clip(CircleShape)
+                        .background(palette.card2)
+                        .border(1.dp, palette.line, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.notif_dismiss),
+                        tint = palette.muted,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Column(Modifier.fillMaxWidth()) {
+            if (n.title.isNotBlank() && n.title != n.sourceLabel) {
+                Text(
+                    n.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            // While driving the text stays hidden: it can be read aloud.
+            Text(
+                if (driving && n.message) stringResource(R.string.notif_new_message_placeholder) else n.text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.muted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (n.actions.isNotEmpty()) {
+            FlowRow(
+                Modifier.fillMaxWidth().padding(top = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                n.actions.forEach { (label, act) -> Pill(label, selected = false, onClick = act) }
             }
         }
     }

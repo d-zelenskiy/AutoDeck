@@ -1,5 +1,6 @@
 package dev.caraalink.carapp.fauto.ui.car
 
+import androidx.car.app.model.CarIcon
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -81,13 +82,9 @@ fun CarShell(
     overlay: @Composable (Modifier) -> Unit = {},
     /** Insets the UI into the head unit's visible area (the codec frame minus its margins). */
     modifier: Modifier = Modifier,
-) = when (state.shellLayout) {
-    dev.caraalink.carapp.fauto.Settings.LAYOUT_DUSK -> DuskUIShell(state, actions, appContent, navMap, overlay, modifier)
-    dev.caraalink.carapp.fauto.Settings.LAYOUT_CARPLAY -> CarPlayShell(state, actions, appContent, navMap, overlay, modifier)
-    dev.caraalink.carapp.fauto.Settings.LAYOUT_STRADA -> StradaShell(state, actions, appContent, navMap, overlay, modifier)
-    dev.caraalink.carapp.fauto.Settings.LAYOUT_COCKPIT -> CockpitShell(state, actions, appContent, navMap, overlay, modifier)
-    else -> HybridShell(state, actions, appContent, navMap, overlay, modifier)
-}
+    /** Draws a hosted trip's maneuver CarIcon in the bottom bar; falls back to a vector arrow. */
+    tripIcon: @Composable (CarIcon, Color, String?, Int) -> Unit = { _, _, _, _ -> },
+) = HybridShell(state, actions, appContent, navMap, overlay, modifier, tripIcon)
 
 @Composable
 internal fun Clock() {
@@ -106,7 +103,7 @@ internal fun Clock() {
 }
 
 @Composable
-internal fun Card(modifier: Modifier, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
+internal fun Card(modifier: Modifier, onClick: (() -> Unit)? = null, onClickLabel: String? = null, content: @Composable () -> Unit) {
     val r = LocalCarDimens.current.cardRadius
     val shape = RoundedCornerShape(r)
     Box(
@@ -116,7 +113,7 @@ internal fun Card(modifier: Modifier, onClick: (() -> Unit)? = null, content: @C
             // A hairline edge, not just a flat color change from the page behind it: without it a
             // dark card on a near-black background (most of these themes) reads as barely there.
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
-            .let { if (onClick != null) it.carFocusHighlight(shape).clickable(onClick = onClick) else it },
+            .let { if (onClick != null) it.carFocusHighlight(shape).clickable(onClickLabel = onClickLabel, onClick = onClick) else it },
     ) { content() }
 }
 
@@ -256,6 +253,7 @@ fun AppIcon(app: CarAppEntry, sizeDp: Int, tint: Color? = null) {
 internal fun MediaCard(state: CarUiState, actions: CarActions, compact: Boolean, modifier: Modifier) {
     val np = state.nowPlaying
     val media = state.app(np?.appId ?: state.activeMediaAppId)
+    val progress = rememberAnimatedPlaybackFraction(np?.takeIf { it.durationMs > 0 })
     Card(modifier, onClick = { media?.let(actions::openApp) ?: actions.openLauncher() }) {
         if (np?.art != null && !compact) {
             Image(np.art.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = 0.25f)
@@ -319,7 +317,7 @@ internal fun MediaCard(state: CarUiState, actions: CarActions, compact: Boolean,
                     Spacer(Modifier.height(if (short) 8.dp else 12.dp))
                     if (np != null && np.durationMs > 0) {
                         LinearProgressIndicator(
-                            progress = { (np.positionMs.toFloat() / np.durationMs).coerceIn(0f, 1f) },
+                            progress = { progress },
                             modifier = Modifier.fillMaxWidth().height(if (short) 4.dp else 6.dp).clip(RoundedCornerShape(3.dp)),
                         )
                         Spacer(Modifier.height(if (short) 6.dp else 12.dp))

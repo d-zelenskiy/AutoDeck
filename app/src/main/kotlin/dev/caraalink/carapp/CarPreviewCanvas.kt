@@ -8,6 +8,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -28,17 +31,20 @@ const val CAR_PREVIEW_HEIGHT_DP = 540f
 @Composable
 fun CarPreviewCanvas(
     modifier: Modifier = Modifier,
+    onDensityChanged: (Int) -> Unit = {},
     content: @Composable () -> Unit,
 ) {
     BoxWithConstraints(
         modifier = modifier.fillMaxSize().background(Color.Black),
         contentAlignment = Alignment.Center,
     ) {
-        val scale = minOf(
-            maxWidth.value / CAR_PREVIEW_WIDTH_DP,
-            maxHeight.value / CAR_PREVIEW_HEIGHT_DP,
-        ).takeIf { it.isFinite() && it > 0f } ?: 1f
+        val scale = CarDisplayGeometry.previewScale(
+            maxWidth.value, maxHeight.value, CAR_PREVIEW_WIDTH_DP, CAR_PREVIEW_HEIGHT_DP,
+        )
         val base = LocalDensity.current
+        val effectiveDpi = CarDisplayGeometry.previewDensityDpi(base.density, scale)
+        val currentOnDensityChanged by rememberUpdatedState(onDensityChanged)
+        LaunchedEffect(effectiveDpi) { currentOnDensityChanged(effectiveDpi) }
         CompositionLocalProvider(
             // Scale layout and type together, so a car-sized canvas fits the phone without overflow.
             LocalDensity provides Density(base.density * scale, fontScale = 1f),

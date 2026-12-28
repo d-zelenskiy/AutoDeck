@@ -1,5 +1,18 @@
 package dev.caraalink.carapp.fauto.ui.car
 
+import androidx.car.app.model.CarIcon
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,6 +36,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
@@ -34,10 +49,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,21 +63,40 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.transform
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import dev.caraalink.R
 import dev.caraalink.carapp.fauto.Settings
 import dev.caraalink.carapp.fauto.ui.theme.LocalCarDimens
@@ -150,10 +183,13 @@ private val DuskPalette = HybridPalette(
 
 /**
  * The palette for the chosen theme, by day or night: the "Colors" setting (the car's day/night
- * signal, or always dark, or always light) picks [night], and by day every theme gives way to the
- * Light palette, the way Android Auto's own screen does. At night it's the chosen theme.
+ * signal, or always dark, or always light) picks [night]. For the dark themes night is the chosen
+ * theme, while by day the surfaces stay the shared Light palette and the accent hues still follow
+ * the selected style — each one as a deep light-safe shade (see [lightPaletteFor]). The Light theme
+ * is the Light palette itself both day and night, with the same deep accents (>=4.5:1 on white).
  */
-internal fun paletteFor(style: String, night: Boolean): HybridPalette = if (night) paletteFor(style) else LightPalette
+internal fun paletteFor(style: String, night: Boolean): HybridPalette =
+    if (night && style != Settings.STYLE_LIGHT) paletteFor(style) else lightPaletteFor(style)
 
 /**
  * The always-dark palette for the bars when "Dark bar" is on: the chosen theme, or Midnight when
@@ -217,6 +253,32 @@ private fun readableFill(fill: Color, on: Color): Color {
     return c
 }
 
+/** Minimum contrast of a day accent with white: white text on it reads and it reads as text on white cards. */
+private const val LightAccentContrast = 4.5f
+
+/** Smallest step toward black (Oklab: hue kept, chroma scales with lightness) reaching [ratio] against white; returns [c] if already enough. */
+private fun accentOnLight(c: Color, ratio: Float = LightAccentContrast): Color {
+    if (contrast(c, Color.White) >= ratio) return c
+    var lo = 0f
+    var hi = 1f
+    repeat(14) {
+        val mid = (lo + hi) / 2f
+        if (contrast(lerp(c, Color.Black, mid), Color.White) >= ratio) hi = mid else lo = mid
+    }
+    return lerp(c, Color.Black, hi)
+}
+
+/** Day palette: LightPalette surfaces + the chosen style's own accent hues as deep light-safe shades; white onAccent + >=4.5:1 vs white. */
+internal fun lightPaletteFor(style: String): HybridPalette {
+    val source = paletteFor(style)
+    return LightPalette.copy(
+        accent = accentOnLight(source.accent),
+        accent2 = accentOnLight(source.accent2),
+        onAccent = Color.White,
+        railTints = null,
+    )
+}
+
 /**
  * The palette as the Classic layout uses it. The themes' own colors are tuned for the Dusk
  * layout's large glass panels; Classic packs more small text and thin edges on screen, read at a
@@ -241,6 +303,34 @@ internal fun HybridPalette.forClassic(): HybridPalette {
 /** The smallest text Classic draws: the rail's tab labels. (The theme's own labelSmall is 11 sp: unreadable in a car.) */
 private val RailLabel = TextStyle(fontSize = 15.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
 
+private val DotEnter = scaleIn(
+    initialScale = 0.3f,
+    animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
+) + fadeIn(tween(90))
+private val DotExit = scaleOut(targetScale = 0.6f, animationSpec = tween(110, easing = FastOutLinearInEasing)) + fadeOut(tween(90))
+
+@Composable
+private fun HybridPalette.UnseenDot(halo: Color) {
+    Box(Modifier.size(12.dp).clip(CircleShape).background(warn).border(2.dp, halo, CircleShape))
+}
+
+@Composable
+private fun DotVisibility(visible: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    AnimatedVisibility(visible = visible, modifier = modifier, enter = DotEnter, exit = DotExit) { content() }
+}
+
+// ---------------------------------------------------------------- bottom bar bell motion
+
+/** Start-to-start period of the gentle idle sway (620 ms of movement + 3380 ms still). */
+private const val BellSwayPeriodMs = 4_000L
+/** Delay before the first sway when the bottom bar appears with unread messages already waiting. */
+private const val BellInitialDelayMs = 1_500L
+/** Pause after a strong arrival ring before the gentle idle loop resumes. */
+private const val BellArrivalGraceMs = 3_000L
+
+/** Change of [CarUiState.unseen] that the bell motion reacts to. Decreases that stay > 0 are ignored. */
+private enum class BellEvent { Cleared, ExistingUnread, Arrival }
+
 /** Today's date in the phone's language and order, from a skeleton such as "EEEEdMMMM". */
 @Composable
 private fun today(skeleton: String): String {
@@ -259,6 +349,7 @@ internal fun HybridShell(
     navMap: @Composable (CarAppEntry, Modifier) -> Unit,
     overlay: @Composable (Modifier) -> Unit,
     modifier: Modifier = Modifier,
+    tripIcon: @Composable (CarIcon, Color, String?, Int) -> Unit = { _, _, _, _ -> },
 ) {
     val palette = remember(state.shellStyle, state.night) { paletteFor(state.shellStyle, state.night).forClassic() }
     val settingsChrome = remember(palette) { classicChrome(palette, 26.dp, 14.dp) }
@@ -275,7 +366,21 @@ internal fun HybridShell(
             LocalCarSettingsCaps provides ClassicCaps,
             LocalContentColor provides palette.text,
         ) {
-            Box(Modifier.fillMaxSize().background(palette.bg)) {
+            Box(
+                Modifier.fillMaxSize().background(palette.bg)
+                    .onPreviewKeyEvent {
+                        CarFocusVisibility.keyInput = true
+                        false
+                    }
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                if (event.type == PointerEventType.Press) CarFocusVisibility.keyInput = false
+                            }
+                        }
+                    },
+            ) {
                 Row(Modifier.fillMaxSize().then(modifier)) {
                     // The rail follows the "Side bar" setting here too, not just in the Dusk layout.
                     if (!state.railOnRight) bars { HybridRail(state, actions, barPalette, edgeAtEnd = true) }
@@ -294,7 +399,7 @@ internal fun HybridShell(
                             NoticeOverlay(state, actions, Modifier.align(Alignment.TopCenter).padding(top = noticeOverlayTopInset(state)))
                             CallOverlay(state, actions, Modifier.align(Alignment.TopCenter))
                         }
-                        bars { HybridBottomBar(state, actions, barPalette) }
+                        bars { HybridBottomBar(state, actions, barPalette, tripIcon) }
                     }
                     if (state.railOnRight) bars { HybridRail(state, actions, barPalette, edgeAtEnd = false) }
                 }
@@ -306,9 +411,11 @@ internal fun HybridShell(
 // ---------------------------------------------------------------- rail
 
 /**
- * The rail: the time and date, six tabs sharing the height the screen has, the voice button. A
- * hairline on its inner side ([edgeAtEnd]: the right-hand side, for a rail on the left) parts it
- * from the page, which a same-colored flat panel did not.
+ * The rail: the time and date and six tabs sharing the height the screen has. The voice mic
+ * button is temporarily hidden (assistant work in progress; see TODO.md); [HybridMic] and
+ * `actions.assistant()` remain so it can be restored. A hairline on its inner side
+ * ([edgeAtEnd]: the right-hand side, for a rail on the left) parts it from the page, which a
+ * same-colored flat panel did not.
  */
 @Composable
 private fun HybridRail(state: CarUiState, actions: CarActions, palette: HybridPalette, edgeAtEnd: Boolean) {
@@ -341,8 +448,6 @@ private fun HybridRail(state: CarUiState, actions: CarActions, palette: HybridPa
                     HybridTab("apps", stringResource(R.string.dash_menu_apps), state.screen == CarScreen.Launcher, palette, tints?.getOrNull(5), tab) { actions.openLauncher() }
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            HybridMic(state.listening, palette) { actions.assistant() }
         }
         if (edgeAtEnd) edge()
     }
@@ -369,14 +474,20 @@ private fun HybridTab(kind: String, label: String, selected: Boolean, palette: H
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            HybridIcon(kind, fg, 30.dp)
+            Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) {
+                HybridIcon(kind, fg, 30.dp)
+                DotVisibility(
+                    visible = badge,
+                    modifier = Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-2).dp),
+                ) {
+                    palette.UnseenDot(palette.card)
+                }
+            }
             if (height >= 68.dp) {
                 Spacer(Modifier.height(3.dp))
                 Text(label, style = RailLabel, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 6.dp))
             }
         }
-        // Something unseen: a dot at the icon's corner.
-        if (badge) Box(Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 24.dp).size(13.dp).clip(CircleShape).background(palette.warn).border(2.dp, palette.card, CircleShape))
     }
 }
 
@@ -399,16 +510,118 @@ private fun HybridMic(listening: Boolean, palette: HybridPalette, onClick: () ->
  * Its top edge is the divider from the page and, while something plays, the playback progress.
  */
 @Composable
-private fun HybridBottomBar(state: CarUiState, actions: CarActions, palette: HybridPalette) {
+private fun HybridBottomBar(
+    state: CarUiState,
+    actions: CarActions,
+    palette: HybridPalette,
+    tripIcon: @Composable (CarIcon, Color, String?, Int) -> Unit,
+) {
     val np = state.nowPlaying
     val media = state.app(np?.appId ?: state.activeMediaAppId)
     val guidance = state.phoneGuidance
     val notif = state.apps.firstOrNull { it.kind == CarAppKind.NOTIFICATIONS }
     val navApp = state.navApp()
+    val onMediaApp = (state.screen as? CarScreen.App)?.let { state.app(it.appId)?.kind } == CarAppKind.MEDIA
+    val progress = rememberAnimatedPlaybackFraction(
+        if (!onMediaApp && np != null && np.durationMs > 0) np else null,
+    )
+    // Unread bell motion: one coordinator drives ring/scale/dot from a single snapshotFlow of
+    // state.unseen so the idle sway, arrival one-shot and clear always replace each other cleanly.
+    val context = LocalContext.current
+    val reduceMotion = remember(context) {
+        android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    }
+    val bellRing = remember { Animatable(0f) }
+    val bellScale = remember { Animatable(1f) }
+    val bellDotScale = remember { Animatable(1f) }
+    LaunchedEffect(Unit) {
+        if (reduceMotion) return@LaunchedEffect
+        suspend fun snapNeutral() {
+            bellRing.snapTo(0f)
+            bellScale.snapTo(1f)
+            bellDotScale.snapTo(1f)
+        }
+        // Gentle idle sway, once per 4 s period (start-to-start): 620 ms movement + 3380 ms still.
+        suspend fun swayOnce() = coroutineScope {
+            launch {
+                bellRing.animateTo(3.5f, tween(110, easing = LinearOutSlowInEasing))
+                bellRing.animateTo(-2.8f, tween(140, easing = FastOutSlowInEasing))
+                bellRing.animateTo(1.6f, tween(130, easing = FastOutSlowInEasing))
+                bellRing.animateTo(-0.6f, tween(110, easing = FastOutSlowInEasing))
+                bellRing.animateTo(0f, tween(130, easing = FastOutSlowInEasing))
+            }
+            launch {
+                bellScale.animateTo(1.03f, tween(130, easing = LinearOutSlowInEasing))
+                bellScale.animateTo(1f, tween(300, easing = FastOutSlowInEasing))
+            }
+            launch {
+                bellDotScale.animateTo(1.16f, tween(130, easing = LinearOutSlowInEasing))
+                bellDotScale.animateTo(1f, tween(260, easing = FastOutSlowInEasing))
+            }
+        }
+        suspend fun swayLoop() {
+            while (isActive) {
+                val started = android.os.SystemClock.uptimeMillis()
+                swayOnce()
+                val remaining = BellSwayPeriodMs - (android.os.SystemClock.uptimeMillis() - started)
+                if (remaining > 0) delay(remaining)
+            }
+        }
+        // Strong one-shot ring for a new arrival; cancels whatever was playing (collectLatest).
+        suspend fun arrivalRing() = coroutineScope {
+            launch {
+                bellRing.animateTo(11f, tween(90, easing = LinearOutSlowInEasing))
+                bellRing.animateTo(-8.5f, tween(130, easing = FastOutSlowInEasing))
+                bellRing.animateTo(5.5f, tween(110, easing = FastOutSlowInEasing))
+                bellRing.animateTo(-2.5f, tween(90, easing = FastOutSlowInEasing))
+                bellRing.animateTo(0f, tween(120, easing = FastOutSlowInEasing))
+            }
+            launch {
+                bellScale.animateTo(1.07f, tween(90, easing = LinearOutSlowInEasing))
+                bellScale.animateTo(1f, tween(170, easing = FastOutSlowInEasing))
+            }
+            launch {
+                bellDotScale.animateTo(1.22f, tween(100, easing = LinearOutSlowInEasing))
+                bellDotScale.animateTo(1f, tween(180, easing = FastOutSlowInEasing))
+            }
+        }
+        var previous: Int? = null
+        snapshotFlow { state.unseen }
+            .transform { current ->
+                val prev = previous
+                previous = current
+                // A decrease that stays > 0 changes nothing for the motion; don't restart anything.
+                val event = when {
+                    current <= 0 -> BellEvent.Cleared
+                    prev == null -> BellEvent.ExistingUnread
+                    current > prev -> BellEvent.Arrival
+                    else -> null
+                }
+                if (event != null) emit(event)
+            }
+            .collectLatest { event ->
+                when (event) {
+                    BellEvent.Cleared -> snapNeutral()
+                    BellEvent.ExistingUnread -> {
+                        // Already unread at composition: no strong ring, just a delayed gentle sway.
+                        snapNeutral()
+                        delay(BellInitialDelayMs)
+                        swayLoop()
+                    }
+                    BellEvent.Arrival -> {
+                        // Snap neutral first so re-arrivals never layer; then one-shot + grace + sway.
+                        snapNeutral()
+                        arrivalRing()
+                        delay(BellArrivalGraceMs)
+                        swayLoop()
+                    }
+                }
+            }
+    }
     Column(Modifier.fillMaxWidth().background(palette.card)) {
         Box(Modifier.fillMaxWidth().height(3.dp).background(palette.line)) {
-            if (np != null && np.durationMs > 0) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth((np.positionMs.toFloat() / np.durationMs).coerceIn(0f, 1f))
+            if (!onMediaApp && np != null && np.durationMs > 0) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(progress)
                     .background(Brush.horizontalGradient(listOf(palette.accent, palette.accent2))))
             }
         }
@@ -417,41 +630,47 @@ private fun HybridBottomBar(state: CarUiState, actions: CarActions, palette: Hyb
             val boxWidth = maxWidth
             val roomy = boxWidth >= 900.dp
             Row(Modifier.fillMaxSize().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    Modifier.weight(1.2f).clip(RoundedCornerShape(20.dp)).clickable { media?.let(actions::openApp) ?: actions.openLauncher() }.padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    MiniArt(np, palette, 68.dp)
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(np?.title ?: media?.label ?: stringResource(R.string.media_nothing_playing), style = MaterialTheme.typography.labelLarge, color = palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val subtitle = np?.subtitle ?: if (media != null) stringResource(R.string.media_nothing_playing) else ""
-                        if (subtitle.isNotEmpty()) Text(subtitle, style = MaterialTheme.typography.labelMedium, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                Spacer(Modifier.width(8.dp))
-                RoundIcon(Icons.Rounded.SkipPrevious, stringResource(R.string.media_action_previous), filled = false) { actions.mediaPrevious() }
-                RoundIcon(if (np?.playing == true) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, stringResource(R.string.media_action_play_pause), filled = true) { actions.mediaPlayPause() }
-                RoundIcon(Icons.Rounded.SkipNext, stringResource(R.string.media_action_next), filled = false) { actions.mediaNext() }
-                if (roomy) {
-                    Spacer(Modifier.width(14.dp))
-                    val pill = RoundedCornerShape(22.dp)
+                if (!onMediaApp) {
                     Row(
-                        Modifier.weight(1f).height(68.dp).clip(pill).background(palette.card2).border(1.dp, palette.line, pill)
-                            .clickable { navApp?.let(actions::openApp) ?: actions.openLauncher() }.padding(horizontal = 14.dp),
+                        Modifier.weight(1.2f).clip(RoundedCornerShape(20.dp)).clickable { media?.let(actions::openApp) ?: actions.openLauncher() }.padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(Modifier.size(42.dp).clip(CircleShape).background(palette.accent.copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
-                            HybridIcon("nav", if (palette.text.luminance() < 0.5f) palette.accent else lerp(palette.accent, Color.White, 0.25f), 22.dp)
-                        }
-                        Spacer(Modifier.width(12.dp))
+                        MiniArt(np, palette, 68.dp)
+                        Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(guidance?.primary ?: state.trip?.let { stringResource(R.string.dash_on_route) } ?: stringResource(R.string.dash_no_route), style = MaterialTheme.typography.labelLarge, color = palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (guidance?.secondary?.isNotEmpty() == true) {
-                                Text(guidance.secondary, style = MaterialTheme.typography.labelMedium, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(np?.title ?: media?.label ?: stringResource(R.string.media_nothing_playing), style = MaterialTheme.typography.labelLarge, color = palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val subtitle = np?.subtitle ?: if (media != null) stringResource(R.string.media_nothing_playing) else ""
+                            if (subtitle.isNotEmpty()) Text(subtitle, style = MaterialTheme.typography.labelMedium, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    RoundIcon(Icons.Rounded.SkipPrevious, stringResource(R.string.media_action_previous), filled = false) { actions.mediaPrevious() }
+                    RoundIcon(if (np?.playing == true) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, stringResource(R.string.media_action_play_pause), filled = true) { actions.mediaPlayPause() }
+                    RoundIcon(Icons.Rounded.SkipNext, stringResource(R.string.media_action_next), filled = false) { actions.mediaNext() }
+                    if (roomy) {
+                        Spacer(Modifier.width(14.dp))
+                        val pill = RoundedCornerShape(22.dp)
+                        Row(
+                            Modifier.weight(1f).height(68.dp).clip(pill).background(palette.card2).border(1.dp, palette.line, pill)
+                                .clickable { navApp?.let(actions::openApp) ?: actions.openLauncher() }.padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(42.dp).clip(CircleShape).background(palette.accent.copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
+                                HybridIcon("nav", if (palette.text.luminance() < 0.5f) palette.accent else lerp(palette.accent, Color.White, 0.25f), 22.dp)
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(guidance?.primary ?: state.trip?.let { stringResource(R.string.dash_on_route) } ?: stringResource(R.string.dash_no_route), style = MaterialTheme.typography.labelLarge, color = palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (guidance?.secondary?.isNotEmpty() == true) {
+                                    Text(guidance.secondary, style = MaterialTheme.typography.labelMedium, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                             }
                         }
                     }
+                } else {
+                    // While a media app is open the media/transport block is hidden: show weather
+                    // and the active route (or a quiet idle nav plate) in the freed slot instead.
+                    MediaAppBarSlot(state, actions, palette, tripIcon, Modifier.weight(1f))
                 }
                 Spacer(Modifier.width(14.dp))
                 Box(
@@ -459,8 +678,33 @@ private fun HybridBottomBar(state: CarUiState, actions: CarActions, palette: Hyb
                         .clickable(onClickLabel = stringResource(R.string.dash_messages)) { notif?.let(actions::openApp) ?: actions.openLauncher() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    HybridIcon("bell", if (state.unseen > 0) palette.warn else palette.text, 28.dp)
-                    if (state.unseen > 0) Box(Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 14.dp).size(13.dp).clip(CircleShape).background(palette.warn).border(2.dp, palette.card2, CircleShape))
+                    Box(Modifier.size(28.dp)) {
+                        Box(
+                            Modifier.fillMaxSize().graphicsLayer {
+                                rotationZ = bellRing.value
+                                scaleX = bellScale.value
+                                scaleY = bellScale.value
+                                transformOrigin = TransformOrigin(0.5f, 0.2f)
+                            },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            HybridIcon("bell", if (state.unseen > 0) palette.warn else palette.text, 28.dp)
+                        }
+                        DotVisibility(
+                            visible = state.unseen > 0,
+                            modifier = Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-2).dp),
+                        ) {
+                            Box(
+                                Modifier.graphicsLayer {
+                                    scaleX = bellDotScale.value
+                                    scaleY = bellDotScale.value
+                                    transformOrigin = TransformOrigin.Center
+                                },
+                            ) {
+                                palette.UnseenDot(palette.card2)
+                            }
+                        }
+                    }
                 }
                 Spacer(Modifier.width(12.dp))
                 PhoneStatusCluster(
@@ -488,8 +732,6 @@ internal fun MiniArt(np: NowPlaying?, palette: HybridPalette, size: Dp = 56.dp) 
 
 @Composable
 private fun HybridDashboard(state: CarUiState, actions: CarActions, navMap: @Composable (CarAppEntry, Modifier) -> Unit, palette: HybridPalette, modifier: Modifier) {
-    // Starts in the view the "Home layout" setting picks, like the Dusk layout's Home.
-    var mapMusic by remember(state.homeMapMusicDefault) { mutableStateOf(state.homeMapMusicDefault) }
     Column(modifier) {
         Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -503,20 +745,72 @@ private fun HybridDashboard(state: CarUiState, actions: CarActions, navMap: @Com
                 }
                 Spacer(Modifier.width(12.dp))
             }
-            HybridSegmented(mapMusic, palette) { mapMusic = it }
         }
-        // One Row for both views, the map first in each: toggling changes its width, not its
-        // place in the composition, so the live map surface isn't torn down and rebuilt.
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            NavCard(state, actions, navMap, Modifier.weight(if (mapMusic) 1.8f else 1.25f).fillMaxHeight())
-            if (mapMusic) {
-                MediaCard(state, actions, compact = false, modifier = Modifier.weight(1f).fillMaxHeight())
-            } else {
-                Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    MediaCard(state, actions, compact = true, modifier = Modifier.weight(1.3f).fillMaxWidth())
-                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        HybridSuggested(state, actions, palette, Modifier.weight(1f).fillMaxHeight())
-                        RecentCard(state, actions, palette, Modifier.weight(1f).fillMaxHeight())
+            NavCard(state, actions, navMap, Modifier.weight(1.3f).fillMaxHeight())
+            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                RecentCard(state, actions, palette, Modifier.weight(1f).fillMaxWidth())
+                RecentAppsCard(state, actions, palette, Modifier.weight(1f).fillMaxWidth())
+            }
+        }
+    }
+}
+
+/** Recent apps: the last 3-4 opened apps; tapping a tile opens the app, tapping the card opens the launcher. */
+@Composable
+private fun RecentAppsCard(state: CarUiState, actions: CarActions, palette: HybridPalette, modifier: Modifier) {
+    val accentIcon = if (palette.text.luminance() < 0.5f) palette.accent else lerp(palette.accent, Color.White, 0.25f)
+    val allAppsLabel = stringResource(R.string.dash_all_apps)
+    Card(modifier, onClick = { actions.openLauncher() }, onClickLabel = allAppsLabel) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val innerW = maxWidth - 32.dp
+            val columns = if (innerW >= 304.dp) 4 else 3
+            val shown = state.recentAppIds
+                .mapNotNull { state.app(it) }
+                .filter { it.kind != CarAppKind.EXIT }
+                .distinctBy { it.id }
+                .take(columns)
+            val labelH = with(LocalDensity.current) { MaterialTheme.typography.labelMedium.lineHeight.toDp() }
+            val headerH = labelH
+            val bodyH = maxHeight - 32.dp - headerH - 4.dp
+            val colW = innerW / columns
+            val D = minOf(colW - 8.dp, bodyH - labelH - 4.dp).coerceIn(40.dp, 64.dp)
+            val iconDp = (D.value * 0.62f).roundToInt()
+            Column(Modifier.fillMaxSize().padding(16.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        stringResource(R.string.dash_recent_apps),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        stringResource(R.string.dash_all_apps),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.accent,
+                        maxLines = 1,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                if (shown.isEmpty()) {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Text(
+                            stringResource(R.string.dash_recent_apps_empty),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.muted,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                } else {
+                    Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        shown.forEach { app ->
+                            RecentAppShortcut(app, actions, palette, D, iconDp, accentIcon, Modifier.width(colW))
+                        }
+                        if (shown.size < columns) Spacer(Modifier.weight(1f))
                     }
                 }
             }
@@ -525,67 +819,40 @@ private fun HybridDashboard(state: CarUiState, actions: CarActions, navMap: @Com
 }
 
 @Composable
-private fun HybridSegmented(mapMusic: Boolean, palette: HybridPalette, onChange: (Boolean) -> Unit) {
-    val shape = RoundedCornerShape(28.dp)
-    Row(Modifier.height(56.dp).clip(shape).background(palette.card).border(1.dp, palette.line, shape).padding(4.dp)) {
-        SegmentChip(stringResource(R.string.setup_layout_full), !mapMusic, palette) { onChange(false) }
-        SegmentChip(stringResource(R.string.setup_quick_map_music_title), mapMusic, palette) { onChange(true) }
-    }
-}
-
-@Composable
-private fun SegmentChip(label: String, selected: Boolean, palette: HybridPalette, onClick: () -> Unit) {
-    val fg = if (selected) palette.onAccent else palette.muted
-    Box(
-        Modifier.fillMaxHeight().clip(RoundedCornerShape(24.dp))
-            .then(if (selected) Modifier.background(Brush.linearGradient(listOf(palette.accent, palette.accent2))) else Modifier)
-            .clickable(onClick = onClick).padding(horizontal = 20.dp),
-        contentAlignment = Alignment.Center,
-    ) { Text(label, style = MaterialTheme.typography.labelMedium, color = fg, maxLines = 1) }
-}
-
-/**
- * Real shortcuts, one tap each: navigate home, navigate to work, the phone app. Round buttons in a
- * row rather than a list: three list rows at car text sizes didn't fit the card without scrolling.
- */
-@Composable
-private fun HybridSuggested(state: CarUiState, actions: CarActions, palette: HybridPalette, modifier: Modifier) {
-    val phone = state.apps.firstOrNull { it.kind == CarAppKind.PHONE }
-    val homeQuery = stringResource(R.string.nav_place_home)
-    val workQuery = stringResource(R.string.nav_place_work)
-    Card(modifier) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val innerW = maxWidth - 32.dp
-            val innerH = maxHeight - 32.dp
-            val showPhone = phone != null && innerW >= 240.dp && innerH >= 160.dp
-            val count = if (showPhone) 3 else 2
-            val headerH = 24.dp
-            val rowH = innerH - headerH
-            val columnW = innerW / count
-            val icon = minOf(rowH - 30.dp, columnW - 4.dp).coerceIn(28.dp, 66.dp)
-            Column(Modifier.fillMaxSize().padding(16.dp)) {
-                Text(stringResource(R.string.dash_suggested), style = MaterialTheme.typography.labelMedium, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    Shortcut("home", stringResource(R.string.nav_place_home), palette, icon, Modifier.weight(1f)) { actions.navigateTo(homeQuery) }
-                    Shortcut("work", stringResource(R.string.dash_work), palette, icon, Modifier.weight(1f)) { actions.navigateTo(workQuery) }
-                    if (showPhone) phone?.let { Shortcut("phone", it.label, palette, icon, Modifier.weight(1f)) { actions.openApp(it) } }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Shortcut(kind: String, label: String, palette: HybridPalette, iconSize: Dp, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun RecentAppShortcut(
+    app: CarAppEntry,
+    actions: CarActions,
+    palette: HybridPalette,
+    D: Dp,
+    iconDp: Int,
+    accentIcon: Color,
+    modifier: Modifier = Modifier,
+) {
     Column(
-        modifier.clip(RoundedCornerShape(20.dp)).clickable(onClickLabel = label, onClick = onClick).padding(horizontal = 2.dp, vertical = 0.dp),
+        modifier.fillMaxHeight().clip(RoundedCornerShape(20.dp))
+            .clickable(onClickLabel = app.label) { actions.openApp(app) }
+            .padding(horizontal = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
-        Box(Modifier.size(iconSize).clip(CircleShape).background(palette.card2).border(1.dp, palette.line, CircleShape), contentAlignment = Alignment.Center) {
-            HybridIcon(kind, if (palette.text.luminance() < 0.5f) palette.accent else lerp(palette.accent, Color.White, 0.25f), (iconSize.value * 0.42f).dp)
+        // Shape goes on the circle background/border, not a clip: a standalone badge on the
+        // AppIcon must not be clipped by the circle.
+        Box(
+            Modifier.size(D).background(palette.card2, CircleShape).border(1.dp, palette.line, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            AppIcon(app, iconDp, tint = accentIcon)
         }
         Spacer(Modifier.height(4.dp))
-        Text(label, style = MaterialTheme.typography.labelMedium, color = palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Text(
+            app.label,
+            style = MaterialTheme.typography.labelMedium,
+            color = palette.text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth(),
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -593,10 +860,21 @@ private fun Shortcut(kind: String, label: String, palette: HybridPalette, iconSi
 @Composable
 private fun RecentCard(state: CarUiState, actions: CarActions, palette: HybridPalette, modifier: Modifier) {
     val recent = state.history.take(2)
-    Card(modifier, onClick = { state.apps.firstOrNull { it.kind == CarAppKind.NOTIFICATIONS }?.let(actions::openApp) }) {
+    Card(
+        modifier,
+        onClick = { state.apps.firstOrNull { it.kind == CarAppKind.NOTIFICATIONS }?.let(actions::openApp) },
+        onClickLabel = stringResource(R.string.notif_title),
+    ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val lines = if (maxHeight < 165.dp) 1 else 2
-            Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(if (lines == 1) 4.dp else 8.dp)) {
+            // Pick 1 or 2 rows from the height actually available inside the card, using the
+            // current typography line heights so large fonts drop to one row instead of clipping.
+            val labelH = with(LocalDensity.current) { MaterialTheme.typography.labelMedium.lineHeight.toDp() }
+            val bodyH = with(LocalDensity.current) { MaterialTheme.typography.bodyMedium.lineHeight.toDp() }
+            val headerH = labelH + 2.dp // the unseen pill adds 1 dp above and below the label
+            val rowH = maxOf(30.dp, bodyH) + 10.dp // 5 dp vertical padding each side
+            val twoRowsH = headerH + 6.dp + rowH * 2 + 6.dp
+            val lines = if (maxHeight - 32.dp >= twoRowsH) 2 else 1
+            Column(Modifier.fillMaxSize().padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.dash_messages), style = MaterialTheme.typography.labelMedium, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     if (state.unseen > 0) {
@@ -605,18 +883,79 @@ private fun RecentCard(state: CarUiState, actions: CarActions, palette: HybridPa
                         }
                     }
                 }
+                Spacer(Modifier.height(6.dp))
                 if (recent.isEmpty()) {
                     Text(stringResource(R.string.dash_no_messages), style = MaterialTheme.typography.bodySmall, color = palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 } else {
-                    recent.take(lines).forEach { n ->
-                        Text(
-                            "${n.title}: ${if (state.drivingRestricted && n.message) stringResource(dev.caraalink.R.string.notif_new_message_placeholder) else n.text}",
-                            style = MaterialTheme.typography.bodyMedium, color = palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        recent.take(lines).forEach { n ->
+                            RecentNoticeRow(n, state.drivingRestricted, palette)
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+/** One notification on the home card: contact icon with the source-app badge, then title + preview. */
+@Composable
+private fun RecentNoticeRow(n: CarNotice, driving: Boolean, palette: HybridPalette, modifier: Modifier = Modifier) {
+    val preview = if (driving && n.message) stringResource(R.string.notif_new_message_placeholder) else n.text
+    val title = n.title
+    val description = listOf(n.sourceLabel, title, preview).filter { it.isNotBlank() }.joinToString(": ")
+    val mainIcon = n.icon ?: n.sourceIcon
+    val contactIcon = n.icon
+    // A distinct source-app badge only when the contact icon is the main icon; the same bitmap is one icon.
+    val badge = n.sourceIcon?.takeIf { contactIcon != null && it !== contactIcon && !it.sameAs(contactIcon) }
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier.fillMaxWidth()
+            .clip(shape)
+            .background(palette.card2)
+            .border(1.dp, palette.line, shape)
+            .semantics { contentDescription = description }
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) {
+            if (mainIcon != null) {
+                Image(
+                    mainIcon.asImageBitmap(), null,
+                    Modifier.size(30.dp).clip(CircleShape).background(palette.card),
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
+                Box(
+                    Modifier.size(30.dp).clip(CircleShape).background(palette.card).border(1.dp, palette.line, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Notifications, null, tint = palette.muted, modifier = Modifier.size(16.dp))
+                }
+            }
+            if (badge != null) {
+                Box(
+                    Modifier.align(Alignment.BottomEnd).size(17.dp).clip(CircleShape).background(palette.card2),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(badge.asImageBitmap(), null, Modifier.size(14.dp).clip(RoundedCornerShape(4.dp)), contentScale = ContentScale.Crop)
+                }
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            buildAnnotatedString {
+                if (title.isNotBlank()) {
+                    withStyle(SpanStyle(color = palette.text, fontWeight = FontWeight.Medium)) { append(title) }
+                    withStyle(SpanStyle(color = palette.muted)) { append(": ") }
+                }
+                withStyle(SpanStyle(color = palette.muted)) { append(preview) }
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 

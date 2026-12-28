@@ -30,6 +30,10 @@ android {
         versionName = providers.gradleProperty("versionName").orNull
             ?: providers.gradleProperty("appVersionName").orNull ?: "0.2.0"
         buildConfigField("String", "GIT_SHA", "\"${gitSha()}\"")
+        ndk {
+            // Phones only; leave out the x86/x86_64 emulator libs from the Sherpa AAR.
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     buildFeatures {
@@ -66,6 +70,10 @@ android {
         release {
             isMinifyEnabled = false
             signingConfig = signingConfigs.findByName("release")
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
 
@@ -104,6 +112,11 @@ dependencies {
         exclude(group = "com.squareup.okio", module = "okio")
         exclude(group = "com.squareup.okio", module = "okio-jvm")
     }
+    // Offline neural TTS (Piper voices via sherpa-onnx); native libs and JNI classes live in the AAR.
+    implementation(files("libs/sherpa-onnx-1.13.8.aar"))
+    // Streaming tar.bz2 extraction for downloaded Piper voice archives.
+    implementation("org.apache.commons:commons-compress:1.26.2")
+    implementation("org.tukaani:xz:1.10")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("com.squareup.okio:okio:3.6.0")
     implementation("androidx.core:core-ktx:1.13.1")

@@ -2,12 +2,14 @@ package dev.caraalink.carapp.fauto.media
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.AudioManager
 import android.media.browse.MediaBrowser as FwBrowser
 import android.media.session.MediaController as FwController
 import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -65,6 +67,11 @@ internal class MediaConnection(
     parent: CoroutineScope,
     val app: MediaApp,
     private val art: ArtLoader,
+    /**
+     * The app's system media session, if any, used when the browser refuses transport commands
+     * (restricted apps) or is not connected yet. Must not return this connection.
+     */
+    private val sessionLookup: () -> PlaybackSource? = { null },
 ) : PlaybackSource {
 
     sealed interface Status {
@@ -173,6 +180,7 @@ internal class MediaConnection(
         browser = b
         b.addListener(playerListener)
         watched.forEach { subscribe(b, it) }
+        applyPending(b)
         updateState()
         loadRoot(b)
     }
@@ -374,20 +382,75 @@ internal class MediaConnection(
 
     // ------------------------------------------------------------- transport (PlaybackSource)
 
+    /** Play/pause requested while the browser was connecting: true play, false pause, null none. */
+    private var pendingPlay: Boolean? = null
+    /** Next/previous taps requested while the browser was connecting; applied after connect. */
+    private var pendingNext = 0
+    private var pendingPrevious = 0
+
     override fun playPause() {
-        browser?.let { Util.handlePlayPauseButtonAction(it) } ?: connect()
+        val b = browser?.takeIf { it.isConnected }
+        if (b == null) {
+            // Connecting: remember the play request and apply it once the browser is connected.
+            pendingPlay = true
+            connect()
+            return
+        }
+        pendingPlay = null
+        if (Util.handlePlayPauseButtonAction(b)) return
+        // Restricted session / command unavailable: prefer the same-package system session; a
+        // global play key is only a last resort to start a restricted app that isn't playing yet.
+        val session = sessionFallback()
+        if (session != null) {
+            session.playPause()
+        } else if (!b.isPlaying) {
+            dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)
+        }
     }
 
     override fun pause() {
-        browser?.pause()
+        val b = browser?.takeIf { it.isConnected }
+        if (b == null) {
+            if (connectJob?.isActive == true) pendingPlay = false
+            sessionFallback()?.pause()
+            return
+        }
+        if (b.isCommandAvailable(Player.COMMAND_PLAY_PAUSE)) {
+            pendingPlay = null
+            b.pause()
+            return
+        }
+        sessionFallback()?.pause()
     }
 
     override fun next() {
-        browser?.seekToNext()
+        val b = browser?.takeIf { it.isConnected }
+        if (b == null) {
+            pendingNext++
+            connect()
+            return
+        }
+        if (b.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT) ||
+            b.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)) {
+            b.seekToNext()
+            return
+        }
+        sessionFallback()?.next()
     }
 
     override fun previous() {
-        browser?.seekToPrevious()
+        val b = browser?.takeIf { it.isConnected }
+        if (b == null) {
+            pendingPrevious++
+            connect()
+            return
+        }
+        if (b.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS) ||
+            b.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)) {
+            b.seekToPrevious()
+            return
+        }
+        sessionFallback()?.previous()
     }
 
     override fun seekTo(positionMs: Long) {
@@ -396,6 +459,70 @@ internal class MediaConnection(
 
     override fun skipTo(entry: QueueEntry) {
         browser?.seekToDefaultPosition(entry.id.toInt())
+    }
+
+    /** Applies play/pause and skip taps asked for while [doConnect] was still connecting [b]. */
+    private fun applyPending(b: MediaBrowser) {
+        pendingPlay?.let { pending ->
+            pendingPlay = null
+            val canPlayPause = b.isCommandAvailable(Player.COMMAND_PLAY_PAUSE)
+            if (pending) {
+                if (canPlayPause) {
+                    b.play()
+                    if (b.playbackState == Player.STATE_IDLE && b.isCommandAvailable(Player.COMMAND_PREPARE)) b.prepare()
+                } else {
+                    playFallback()
+                }
+            } else {
+                if (canPlayPause) b.pause() else pauseFallback()
+            }
+        }
+        val previousCount = pendingPrevious
+        pendingPrevious = 0
+        repeat(previousCount) {
+            if (b.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS) ||
+                b.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)) {
+                b.seekToPrevious()
+            } else {
+                sessionFallback()?.previous()
+            }
+        }
+        val nextCount = pendingNext
+        pendingNext = 0
+        repeat(nextCount) {
+            if (b.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT) ||
+                b.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)) {
+                b.seekToNext()
+            } else {
+                sessionFallback()?.next()
+            }
+        }
+    }
+
+    private fun playFallback() {
+        val session = sessionFallback()
+        if (session != null) {
+            if (!session.state.value.isPlayingNow()) session.playPause()
+        } else {
+            // Starting a restricted app may need the media button before its session appears.
+            dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)
+        }
+    }
+
+    private fun pauseFallback() {
+        // Never send a global pause key here: with a connection selected it could pause another app.
+        sessionFallback()?.pause()
+    }
+
+    private fun sessionFallback(): PlaybackSource? = sessionLookup()?.takeIf { it !== this }
+
+    /** Last-resort transport: send a media button key to the active system session. */
+    private fun dispatchMediaKey(keyCode: Int) {
+        val am = context.getSystemService(AudioManager::class.java) ?: return
+        runCatching {
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+        }
     }
 
     // ------------------------------------------------------------- state
@@ -520,14 +647,20 @@ internal class MediaConnection(
     private fun actionsOf(b: MediaBrowser): List<CustomAction> =
         b.customLayout
             .filter { it.isEnabled && it.sessionCommand != null }
+            .filterNot { MediaActionLabels.isTransportDuplicate(it.displayName) }
             .take(MAX_ACTIONS)
             .map { button ->
                 val own = CommandButton.getIconResIdForIconConstant(button.icon)
-                val icon = if (own != 0) IconRef(null, own) else null
+                val icon = when {
+                    own != 0 -> IconRef(null, own)
+                    button.iconResId != 0 -> IconRef(packageName, button.iconResId)
+                    button.iconUri != null -> IconRef(packageName, 0, button.iconUri)
+                    else -> null
+                }
                 val command = button.sessionCommand!!
                 CustomAction(
                     id = command.customAction,
-                    label = button.displayName.toString(),
+                    label = (button.displayName as CharSequence?)?.toString().orEmpty(),
                     icon = icon,
                     run = { browser?.sendCustomCommand(command, android.os.Bundle.EMPTY) },
                 )
@@ -560,6 +693,9 @@ internal class MediaConnection(
     /** Disconnects for good. */
     fun release() {
         released = true
+        pendingPlay = null
+        pendingNext = 0
+        pendingPrevious = 0
         scope.cancel()
         browser?.release()
         browser = null

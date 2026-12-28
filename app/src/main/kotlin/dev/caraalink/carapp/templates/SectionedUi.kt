@@ -46,7 +46,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.suspendCancellableCoroutine
 import dev.caraalink.carapp.carFocusHighlight
 import kotlin.coroutines.resume
@@ -65,15 +67,22 @@ internal fun SectionedItemTemplateView(t: SectionedItemTemplate) {
             LoadingBox()
             return@TemplateScaffold
         }
-        val pad = if (LocalInCard.current) 12.dp else 24.dp
+        val pad = if (LocalCompact.current) compactDimens().listHpad else if (LocalInCard.current) 12.dp else 24.dp
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val columns = maxOf(2, ((maxWidth - pad * 2) / gridCellWidth(GridSection.ITEM_SIZE_MEDIUM)).toInt())
+            val compact = LocalCompact.current
+            val availableWidth = maxWidth - pad * 2
+            val columns = if (compact) 0 else maxOf(2, (availableWidth / gridCellWidth(GridSection.ITEM_SIZE_MEDIUM)).toInt())
             LazyColumn(
                 Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = pad, end = pad, top = 4.dp, bottom = pad + fabClearance(t.actions)),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                contentPadding = PaddingValues(
+                    start = pad,
+                    end = pad,
+                    top = if (compact) 2.dp else 4.dp,
+                    bottom = pad + fabClearance(t.actions),
+                ),
+                verticalArrangement = Arrangement.spacedBy(if (compact) compactDimens().rowGap else 3.dp),
             ) {
-                itemsIndexed(t.sections) { i, section -> SectionView(section, columns, first = i == 0) }
+                itemsIndexed(t.sections) { i, section -> SectionView(section, columns, availableWidth, first = i == 0) }
             }
         }
     }
@@ -81,7 +90,7 @@ internal fun SectionedItemTemplateView(t: SectionedItemTemplate) {
 
 @AndroidXOptIn(markerClass = [ExperimentalCarApi::class])
 @Composable
-private fun SectionView(section: Section<*>, columns: Int, first: Boolean) {
+private fun SectionView(section: Section<*>, columns: Int, availableWidth: Dp, first: Boolean) {
     val limit = LocalTemplateHost.current.contentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_LIST).takeIf { it > 0 } ?: Int.MAX_VALUE
     val items = rememberSectionItems(section, limit)
     Column(Modifier.fillMaxWidth()) {
@@ -93,7 +102,7 @@ private fun SectionView(section: Section<*>, columns: Int, first: Boolean) {
                 CarTextView(it, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             section is RowSection -> RowSectionView(section, items.filterIsInstance<Row>())
-            section is GridSection -> GridSectionView(section, items.filterIsInstance<GridItem>(), columns)
+            section is GridSection -> GridSectionView(section, items.filterIsInstance<GridItem>(), columns, availableWidth)
             section is ChipSection -> ChipSectionView(items.filterIsInstance<Chip>())
             section is SpotlightSection -> SpotlightView(section, items.filterIsInstance<CondensedItem>())
         }
@@ -106,7 +115,7 @@ private fun RowSectionView(section: RowSection, rows: List<Row>) {
     val host = LocalTemplateHost.current
     // Reset on every template the app sends (identity): one that refuses the choice resends the same index.
     var selected by remember(System.identityHashCode(section)) { mutableStateOf(section.initialSelectedIndex) }
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(if (LocalCompact.current) compactDimens().rowGap else 3.dp)) {
         rows.forEachIndexed { i, row ->
             val shape = groupShape(i == 0, i == rows.lastIndex)
             if (section.isSelectionGroup) {
@@ -123,14 +132,17 @@ private fun RowSectionView(section: RowSection, rows: List<Row>) {
 
 @AndroidXOptIn(markerClass = [ExperimentalCarApi::class])
 @Composable
-private fun GridSectionView(section: GridSection, items: List<GridItem>, columns: Int) {
+private fun GridSectionView(section: GridSection, items: List<GridItem>, columns: Int, availableWidth: Dp) {
+    val compact = LocalCompact.current
+    val gap = if (compact) 8.dp else 12.dp
     val cell = gridCellWidth(section.itemSize)
+    val cellColumns = if (compact) compactGridColumns(availableWidth.value, section.itemSize, gap.value) else columns
     val circle = section.itemImageShape == GridSection.ITEM_IMAGE_SHAPE_CIRCLE
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        items.chunked(columns).forEach { chunk ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+        items.chunked(cellColumns.coerceAtLeast(1)).forEach { chunk ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
                 chunk.forEach { GridItemCell(it, circle, cell, Modifier.weight(1f)) }
-                repeat(columns - chunk.size) { Spacer(Modifier.weight(1f)) }
+                repeat(cellColumns - chunk.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
@@ -156,22 +168,30 @@ private fun ChipSectionView(chips: List<Chip>) {
             }
             val fg = carColor(style?.contentColor, if (chip.isSelected) scheme.onSecondaryContainer else scheme.onSurface)
             val outline = carColor(style?.outlineColor, Color.Transparent)
+            val compact = LocalCompact.current
             val delegate = chip.onClickDelegate
+            val chipH = if (compact) 48.dp else 64.dp
             Row(
-                Modifier.height(64.dp).clip(RoundedCornerShape(32.dp)).background(bg)
-                    .border(2.dp, outline, RoundedCornerShape(32.dp))
-                    .then(if (delegate != null) Modifier.carFocusHighlight(RoundedCornerShape(32.dp)).clickable { host.click(delegate) } else Modifier)
-                    .padding(horizontal = 20.dp),
+                Modifier.height(chipH).clip(RoundedCornerShape(chipH / 2)).background(bg)
+                    .border(2.dp, outline, RoundedCornerShape(chipH / 2))
+                    .then(if (delegate != null) Modifier.carFocusHighlight(RoundedCornerShape(chipH / 2)).clickable { host.click(delegate) } else Modifier)
+                    .padding(horizontal = if (compact) 14.dp else 20.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 chip.startIcon?.let {
-                    CarIconView(it, 28.dp, monochromeTint = fg)
-                    Spacer(Modifier.width(8.dp))
+                    CarIconView(it, if (compact) 20.dp else 28.dp, monochromeTint = fg)
+                    Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
                 }
-                CarTextView(chip.title, style = MaterialTheme.typography.labelLarge, color = fg)
+                CarTextView(
+                    chip.title,
+                    style = if (compact) MaterialTheme.typography.labelMedium.copy(fontSize = 14.sp, lineHeight = 18.sp)
+                    else MaterialTheme.typography.labelLarge,
+                    color = fg,
+                    maxLines = 1,
+                )
                 chip.endIcon?.let {
-                    Spacer(Modifier.width(8.dp))
-                    CarIconView(it, 28.dp, monochromeTint = fg)
+                    Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
+                    CarIconView(it, if (compact) 20.dp else 28.dp, monochromeTint = fg)
                 }
             }
         }

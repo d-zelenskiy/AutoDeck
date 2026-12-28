@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -18,9 +19,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -32,8 +35,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.caraalink.carapp.LocalCarDimens
 
 private const val TAG = "AareTemplates"
@@ -163,7 +168,8 @@ internal fun TemplateScaffold(
         Box(Modifier.weight(1f).fillMaxWidth()) {
             content()
             if (fabActions.isNotEmpty()) {
-                FloatingActions(fabActions, Modifier.align(Alignment.BottomEnd).padding(if (inCard) 12.dp else 24.dp))
+                val pad = if (LocalCompact.current) 8.dp else if (inCard) 12.dp else 24.dp
+                FloatingActions(fabActions, Modifier.align(Alignment.BottomEnd).padding(pad))
             }
         }
     }
@@ -172,6 +178,10 @@ internal fun TemplateScaffold(
 /** Header bar: start action (back / app icon), title, then end actions and action strip. */
 @Composable
 internal fun HeaderBar(header: HeaderSpec, extra: (@Composable RowScope.() -> Unit)? = null) {
+    if (LocalCompact.current) {
+        CompactHeaderBar(header, extra)
+        return
+    }
     val d = LocalCarDimens.current
     val inCard = LocalInCard.current
     Row(
@@ -201,6 +211,77 @@ internal fun HeaderBar(header: HeaderSpec, extra: (@Composable RowScope.() -> Un
     }
 }
 
+private fun isCompactIdentityHeader(header: HeaderSpec, appLabel: String): Boolean {
+    val titleText = header.title?.plain()?.trim().orEmpty()
+    val start = header.start
+    val startIdentity = start == null || start.type == Action.TYPE_APP_ICON
+    val titleIdentity = titleText.isEmpty() || titleText.equals(appLabel.trim(), ignoreCase = true)
+    return startIdentity && titleIdentity && header.end.isEmpty()
+}
+
+/** Compact header: 48/48/52 min height, 8 dp padding, 16/18/20 sp single-line title, max 1 trailing action. */
+@Composable
+private fun CompactHeaderBar(header: HeaderSpec, extra: (@Composable RowScope.() -> Unit)?) {
+    val host = LocalTemplateHost.current
+    val tier = LocalCompactTier.current
+    val m = compactDimens(tier)
+    val identity = isCompactIdentityHeader(header, host.appLabel)
+    if (identity && extra == null) return
+    val titleSp = compactHeaderTitleSp(tier)
+    val start = header.start?.takeUnless { it.type == Action.TYPE_APP_ICON }
+    val trailing = header.end.firstOrNull()
+    val trailingTitled = trailing != null && trailing.type != Action.TYPE_BACK && trailing.type != Action.TYPE_PAN &&
+        trailing.type != Action.TYPE_MEDIA_PLAYBACK && trailing.type != Action.TYPE_APP_ICON &&
+        !CarText.isNullOrEmpty(trailing.title)
+    val showTitle = !identity && !CarText.isNullOrEmpty(header.title)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val controlGap = 4.dp
+        val startWidth = if (start != null) COMPACT_ACTION_DP.dp + controlGap else 0.dp
+        val extraWidth = if (extra != null) COMPACT_ACTION_DP.dp + controlGap else 0.dp
+        // Keep room for the single-line title before letting a titled trailing pill grow;
+        // a titled pill still fits its icon + ellipsized label without clipping.
+        val minTitle = if (showTitle) 64.dp else 0.dp
+        val minTrailing = if (trailingTitled) 72.dp else COMPACT_ACTION_DP.dp
+        val trailingMax = if (trailing != null && showTitle) {
+            (maxWidth - m.headerPadding - m.headerPadding - startWidth - extraWidth - minTitle)
+                .coerceIn(minTrailing, COMPACT_ACTION_MAX_DP.dp)
+        } else {
+            COMPACT_ACTION_MAX_DP.dp
+        }
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = m.headerMinHeight).padding(horizontal = m.headerPadding),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (start != null) {
+                ActionView(start, ActionLook.Header)
+                Spacer(Modifier.width(controlGap))
+            }
+            if (!identity) {
+                CarTextView(
+                    header.title,
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = titleSp.sp,
+                        lineHeight = (titleSp + 4).sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                )
+                if (CarText.isNullOrEmpty(header.title)) Spacer(Modifier.weight(1f))
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            // Extra controls (e.g. content refresh) stay visible alongside the one end action.
+            extra?.invoke(this)
+            if (trailing != null) {
+                if (extra != null) Spacer(Modifier.width(controlGap))
+                ActionView(trailing, ActionLook.Strip, Modifier.widthIn(max = trailingMax))
+            }
+        }
+    }
+}
+
 /** Centered spinner for isLoading templates and items. */
 @Composable
 internal fun LoadingBox(modifier: Modifier = Modifier) {
@@ -212,19 +293,23 @@ internal fun LoadingBox(modifier: Modifier = Modifier) {
 /** Centered calm message, for empty lists and unsupported content. */
 @Composable
 internal fun EmptyMessage(text: CarText?, fallback: String, modifier: Modifier = Modifier, icon: ImageVector? = null) {
+    val compact = LocalCompact.current
     Column(
-        modifier.fillMaxSize().padding(32.dp),
+        modifier.fillMaxSize().padding(if (compact) 16.dp else 32.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (icon != null) {
-            Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(48.dp))
-            Spacer(Modifier.height(16.dp))
+            Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(if (compact) 32.dp else 48.dp))
+            Spacer(Modifier.height(if (compact) 8.dp else 16.dp))
         }
+        val style = if (compact) {
+            MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 18.sp)
+        } else MaterialTheme.typography.titleMedium
         if (CarText.isNullOrEmpty(text)) {
-            Text(fallback, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            Text(fallback, style = style, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         } else {
-            CarTextView(text, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, textAlign = TextAlign.Center)
+            CarTextView(text, style = style, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, textAlign = TextAlign.Center)
         }
     }
 }

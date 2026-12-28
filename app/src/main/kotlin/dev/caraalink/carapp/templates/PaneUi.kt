@@ -41,31 +41,37 @@ internal fun PaneContent(pane: Pane, modifier: Modifier = Modifier) {
     }
     val host = LocalTemplateHost.current
     val inCard = LocalInCard.current
+    val compact = LocalCompact.current
+    val m = if (compact) compactDimens() else null
     val limit = host.contentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_PANE).takeIf { it > 0 } ?: Int.MAX_VALUE
     val rows = pane.rows.take(limit)
-    val pad = if (inCard) 12.dp else 24.dp
+    val pad = when {
+        m != null -> m.listHpad
+        inCard -> 12.dp
+        else -> 24.dp
+    }
     BoxWithConstraints(modifier.fillMaxSize()) {
         // big screens: image beside the rows, like Android Auto; small screens/cards: above them
-        val side = !inCard && maxWidth >= 720.dp && pane.image != null
+        val side = !compact && !inCard && maxWidth >= 720.dp && pane.image != null
         Row(Modifier.fillMaxSize().padding(start = pad, end = pad, bottom = pad)) {
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 Column(
                     Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalArrangement = Arrangement.spacedBy(m?.rowGap ?: 3.dp),
                 ) {
                     if (!side && pane.image != null) {
                         CarIconView(
                             pane.image,
-                            160.dp,
-                            Modifier.align(Alignment.CenterHorizontally).padding(bottom = 12.dp),
-                            shape = RoundedCornerShape(20.dp),
+                            if (compact) 96.dp else 160.dp,
+                            Modifier.align(Alignment.CenterHorizontally).padding(bottom = if (compact) 8.dp else 12.dp),
+                            shape = RoundedCornerShape(if (compact) 14.dp else 20.dp),
                             contentScale = ContentScale.Fit,
                         )
                     }
                     rows.forEachIndexed { i, row -> RowItem(row, groupShape(i == 0, i == rows.lastIndex)) }
                 }
                 if (pane.actions.isNotEmpty()) {
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(if (compact) 8.dp else 16.dp))
                     ActionButtons(pane.actions, Modifier.fillMaxWidth(), fill = true)
                 }
             }

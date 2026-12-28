@@ -53,7 +53,6 @@ data class CarSettingsCaps(
     val railChoice: RailChoice,
     val darkBar: Boolean,
     val colorStyle: Boolean,
-    val layout: Boolean,
     val icons: Boolean,
 )
 
@@ -90,7 +89,6 @@ val LocalCarSettingsCaps = staticCompositionLocalOf {
         railChoice = RailChoice.WITH_AUTO_HIDE,
         darkBar = true,
         colorStyle = true,
-        layout = true,
         icons = true,
     )
 }
@@ -155,7 +153,6 @@ internal val ClassicCaps = CarSettingsCaps(
     railChoice = RailChoice.SIDE_ONLY,
     darkBar = true,
     colorStyle = true,
-    layout = true,
     icons = true,
 )
 
@@ -164,7 +161,6 @@ internal val DuskCaps = CarSettingsCaps(
     railChoice = RailChoice.WITH_AUTO_HIDE,
     darkBar = true,
     colorStyle = true,
-    layout = true,
     icons = true,
 )
 
@@ -173,7 +169,6 @@ internal val CarPlayCaps = CarSettingsCaps(
     railChoice = RailChoice.SIDE_ONLY,
     darkBar = false,
     colorStyle = false,
-    layout = true,
     icons = true,
 )
 
@@ -182,7 +177,6 @@ internal val StradaCaps = CarSettingsCaps(
     railChoice = RailChoice.NONE,
     darkBar = false,
     colorStyle = false,
-    layout = true,
     icons = true,
 )
 
@@ -191,6 +185,5 @@ internal val CockpitCaps = CarSettingsCaps(
     railChoice = RailChoice.NONE,
     darkBar = false,
     colorStyle = false,
-    layout = true,
     icons = true,
 )

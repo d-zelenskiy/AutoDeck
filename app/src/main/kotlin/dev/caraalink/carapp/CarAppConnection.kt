@@ -35,6 +35,7 @@ import androidx.car.app.media.CarAudioCallback
 import androidx.car.app.media.OpenMicrophoneRequest
 import androidx.car.app.media.OpenMicrophoneResponse
 import androidx.car.app.model.Alert
+import androidx.car.app.model.OnClickDelegate
 import androidx.car.app.model.Template
 import androidx.car.app.model.TemplateInfo
 import androidx.car.app.model.TemplateWrapper
@@ -112,6 +113,8 @@ class CarAppConnection(
     @Volatile private var visible = false
     /** On screen, the dashboard's map card or the assistant bar ([setVisible]). Any thread. */
     val shown: Boolean get() = visible
+    /** True once [release] tore this connection down; late IPC callbacks must not revive it. */
+    val isReleased: Boolean get() = released
     private var started = false
     private var pendingIntent: Intent? = null
     private var retries = 0
@@ -178,6 +181,12 @@ class CarAppConnection(
         call("onBackPressed") { m.onBackPressed(it) }
     }
 
+    /** Clicks a template's OnClickDelegate directly (the watcher for dashboard place shortcuts). */
+    fun click(delegate: OnClickDelegate) {
+        if (released) return
+        runCatching { delegate.sendClick(templateDone) }.onFailure { log("delegate click failed", it) }
+    }
+
     /** The driver stopped navigation from the car UI. */
     fun stopNavigation() {
         val n = navManager ?: return
@@ -213,16 +222,30 @@ class CarAppConnection(
 
     fun surfaceAvailable(owner: Any, s: Surface, width: Int, height: Int, dpi: Int) {
         surfaceOwner?.takeIf { it !== owner }?.let { surfaceDestroyed(it) }
+        val old = surface
+        val sameSurface = surfaceOwner === owner && old?.surface === s
+        if (sameSurface && old != null && old.width == width && old.height == height && old.dpi == dpi) return
         surfaceOwner = owner
         surface = SurfaceContainer(s, width, height, dpi)
+        // A new Surface or new characteristics (size/dpi) on the same Surface: keep cached areas
+        // only if they still fit the pixel bounds. sendSurface() re-announces the kept ones, so a
+        // density change that makes ReportAreas emit before this call doesn't lose the map area.
+        if (visibleArea?.fitsIn(width, height) == false) visibleArea = null
+        if (stableArea?.fitsIn(width, height) == false) stableArea = null
         sendSurface()
     }
+
+    private fun Rect.fitsIn(width: Int, height: Int): Boolean =
+        left >= 0 && top >= 0 && right <= width && bottom <= height
 
     fun surfaceDestroyed(owner: Any) {
         if (surfaceOwner !== owner) return
         val container = surface
         surfaceOwner = null
         surface = null
+        // Keep cached visible/stable areas: a replacement Surface of the same size validates them
+        // in surfaceAvailable() and re-announces them even if MapUi's snapshotFlow doesn't re-emit.
+        // cleanup() clears them for good when the connection is released.
         val cb = surfaceCallback ?: return
         if (container != null) call("onSurfaceDestroyed") { cb.onSurfaceDestroyed(Bundleable.create(container), it) }
     }
@@ -364,6 +387,14 @@ class CarAppConnection(
         smallestScreenWidthDp = minOf(env.screenWidthDp, env.screenHeightDp)
         densityDpi = env.densityDpi
         orientation = if (env.screenWidthDp >= env.screenHeightDp) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
+        val size = when (screenSizeBucket(env.screenWidthDp, env.screenHeightDp)) {
+            ScreenSizeBucket.SMALL -> Configuration.SCREENLAYOUT_SIZE_SMALL
+            ScreenSizeBucket.NORMAL -> Configuration.SCREENLAYOUT_SIZE_NORMAL
+            ScreenSizeBucket.LARGE -> Configuration.SCREENLAYOUT_SIZE_LARGE
+            ScreenSizeBucket.XLARGE -> Configuration.SCREENLAYOUT_SIZE_XLARGE
+        }
+        val long = if (isLongScreen(env.screenWidthDp, env.screenHeightDp)) Configuration.SCREENLAYOUT_LONG_YES else Configuration.SCREENLAYOUT_LONG_NO
+        screenLayout = (screenLayout and Configuration.SCREENLAYOUT_SIZE_MASK.inv() and Configuration.SCREENLAYOUT_LONG_MASK.inv()) or size or long
         uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
             (if (env.night) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO)
     }
@@ -396,6 +427,10 @@ class CarAppConnection(
         appManager = null
         navManager = null
         surfaceCallback = null
+        surfaceOwner = null
+        surface = null
+        visibleArea = null
+        stableArea = null
         wantsSurface = false
         started = false
         navigating = false

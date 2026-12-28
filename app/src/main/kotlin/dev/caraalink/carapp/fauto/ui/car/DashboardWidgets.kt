@@ -1,5 +1,6 @@
 package dev.caraalink.carapp.fauto.ui.car
 
+import android.content.Context
 import android.text.format.DateFormat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -43,14 +44,21 @@ import androidx.compose.ui.unit.dp
 import dev.caraalink.R
 import dev.caraalink.carapp.fauto.car.NextEvent
 import dev.caraalink.carapp.fauto.car.Weather
+import dev.caraalink.desktop.LauncherWeather
 
 /** WMO weather codes (Open-Meteo) to an icon. */
-private fun weatherIcon(w: Weather): ImageVector = when (w.code) {
+internal fun weatherIcon(w: Weather): ImageVector = when (w.code) {
     0, 1 -> if (w.day) Icons.Rounded.WbSunny else Icons.Rounded.NightsStay
     in 51..67, in 80..82 -> Icons.Rounded.Umbrella
     in 71..77, 85, 86 -> Icons.Rounded.AcUnit
     in 95..99 -> Icons.Rounded.Thunderstorm
     else -> Icons.Rounded.Cloud
+}
+
+/** Localized sky condition for [LauncherWeather.conditionLabel], converting °F back to °C. */
+internal fun weatherCondition(context: Context, w: Weather): String {
+    val tempC = if (w.unit == "°F") (w.temperature - 32) * 5.0 / 9.0 else w.temperature.toDouble()
+    return LauncherWeather.conditionLabel(context, w.code, tempC)
 }
 
 /** The temperature and sky, next to the clock like Android Auto's. */

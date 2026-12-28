@@ -10,6 +10,7 @@ import androidx.car.app.model.ListTemplate
 import androidx.car.app.model.PlaceMarker
 import androidx.car.app.model.Row
 import androidx.car.app.model.Toggle
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -53,11 +56,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.distinctUntilChanged
 import dev.caraalink.R
 import dev.caraalink.carapp.carFocusHighlight
@@ -124,16 +132,23 @@ internal fun ItemListView(
 
     ReportVisibleItems(state, lines, sections)
 
-    val pad = if (inCard) 12.dp else 24.dp
-    LazyColumn(
-        modifier.fillMaxSize(),
-        state = state,
-        contentPadding = PaddingValues(start = pad, end = pad, top = if (inCard) 0.dp else 4.dp, bottom = pad + bottomClearance),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
+    val compact = LocalCompact.current
+    val compactD = if (compact) compactDimens() else null
+    val pad = when {
+        compactD != null -> compactD.listHpad
+        inCard -> 12.dp
+        else -> 24.dp
+    }
+    val verPad = if (compact) 2.dp else if (inCard) 0.dp else 4.dp
+    val bottomPad = if (compact && compactD != null) pad + bottomClearance + 8.dp else pad + bottomClearance
+    val gap = compactD?.rowGap ?: 3.dp
+    val lazyContent: LazyListScope.() -> Unit = {
         itemsIndexed(lines, contentType = { _, l -> l::class }) { _, line ->
             when (line) {
-                is Line.Title -> SectionTitle(line.text, Modifier.padding(top = if (line.section == 0) 4.dp else 20.dp))
+                is Line.Title -> SectionTitle(
+                    line.text,
+                    Modifier.padding(top = if (compact) 2.dp else if (line.section == 0) 4.dp else 20.dp),
+                )
                 is Line.Empty -> EmptyRow(line.text)
                 is Line.Entry -> {
                     val list = sections[line.section].list
@@ -157,6 +172,52 @@ internal fun ItemListView(
                 }
             }
         }
+    }
+    if (compact) {
+        Box(modifier.fillMaxSize()) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                state = state,
+                contentPadding = PaddingValues(start = pad, end = pad, top = verPad, bottom = bottomPad),
+                verticalArrangement = Arrangement.spacedBy(gap),
+                content = lazyContent,
+            )
+            CompactScrollbar(
+                state,
+                Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).fillMaxHeight().width(3.dp),
+            )
+        }
+    } else {
+        LazyColumn(
+            modifier.fillMaxSize(),
+            state = state,
+            contentPadding = PaddingValues(start = pad, end = pad, top = verPad, bottom = bottomPad),
+            verticalArrangement = Arrangement.spacedBy(gap),
+            content = lazyContent,
+        )
+    }
+}
+
+/** Subtle 3 dp scrollbar thumb at the trailing edge while the list overflows. */
+@Composable
+private fun CompactScrollbar(state: LazyListState, modifier: Modifier = Modifier) {
+    val info = state.layoutInfo
+    val total = info.totalItemsCount
+    val visible = info.visibleItemsInfo
+    if (total <= visible.size || visible.isEmpty()) return
+    val fraction = (visible.size.toFloat() / total.toFloat()).coerceIn(0.08f, 1f)
+    val maxFirst = (total - visible.size).coerceAtLeast(1)
+    val position = (visible.first().index.toFloat() / maxFirst.toFloat()).coerceIn(0f, 1f)
+    val color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f)
+    Canvas(modifier) {
+        val thumbH = maxOf(24.dp.toPx(), size.height * fraction)
+        val top = (size.height - thumbH) * position
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(0f, top),
+            size = Size(size.width, thumbH),
+            cornerRadius = CornerRadius(size.width / 2f),
+        )
     }
 }
 
@@ -209,6 +270,22 @@ private fun ReportVisibleItems(state: LazyListState, lines: List<Line>, sections
 
 @Composable
 internal fun SectionTitle(text: CarText, modifier: Modifier = Modifier) {
+    val compact = LocalCompact.current
+    if (compact) {
+        val m = compactDimens()
+        CarTextView(
+            text,
+            modifier.padding(start = m.listHpad, bottom = 4.dp),
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = m.secondarySp.sp,
+                lineHeight = m.secondaryLineSp.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+        )
+        return
+    }
     CarTextView(
         text,
         modifier.padding(start = 8.dp, bottom = 8.dp),
@@ -219,16 +296,22 @@ internal fun SectionTitle(text: CarText, modifier: Modifier = Modifier) {
 
 @Composable
 private fun EmptyRow(text: CarText?) {
+    val compact = LocalCompact.current
+    val m = if (compact) compactDimens() else null
     val shape = groupShape(true, true)
     Box(
-        Modifier.fillMaxWidth().heightIn(min = LocalCarDimens.current.touchTarget).clip(shape).background(rowBackground())
-            .padding(horizontal = 20.dp),
+        Modifier.fillMaxWidth().heightIn(min = m?.rowMinHeight ?: LocalCarDimens.current.touchTarget)
+            .clip(shape).background(rowBackground())
+            .padding(horizontal = m?.rowHpadStart ?: 20.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
+        val style = if (m != null) {
+            MaterialTheme.typography.bodyMedium.copy(fontSize = m.secondarySp.sp, lineHeight = m.secondaryLineSp.sp)
+        } else MaterialTheme.typography.bodyMedium
         if (text != null) {
-            CarTextView(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            CarTextView(text, style = style, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
-            Text(stringResource(R.string.common_no_items), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(R.string.common_no_items), style = style, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -236,8 +319,9 @@ private fun EmptyRow(text: CarText?) {
 /** Grouped-list shape: big outer corners, small inner ones, 3 dp gaps between rows. */
 @Composable
 internal fun groupShape(first: Boolean, last: Boolean): Shape {
-    val big = 24.dp
-    val small = 6.dp
+    val compact = LocalCompact.current
+    val big = if (compact) compactDimens().groupOuter else 24.dp
+    val small = if (compact) compactDimens().groupInner else 6.dp
     return RoundedCornerShape(
         topStart = if (first) big else small,
         topEnd = if (first) big else small,
@@ -261,6 +345,8 @@ internal fun RowItem(row: Row, shape: Shape, radio: Boolean? = null, onSelect: (
     val host = LocalTemplateHost.current
     val d = LocalCarDimens.current
     val scheme = MaterialTheme.colorScheme
+    val compact = LocalCompact.current
+    val cm = if (compact) compactDimens() else null
     val toggle = row.toggle
     // Reset on every template the app sends (identity): one that refuses the change resends the old value.
     var checked by remember(System.identityHashCode(toggle)) { mutableStateOf(toggle?.isChecked ?: false) }
@@ -279,41 +365,76 @@ internal fun RowItem(row: Row, shape: Shape, radio: Boolean? = null, onSelect: (
     }
     val enabled = row.isEnabled
     androidx.compose.foundation.layout.Row(
-        Modifier.fillMaxWidth().heightIn(min = d.touchTarget).clip(shape).background(rowBackground())
+        Modifier.fillMaxWidth().heightIn(min = cm?.rowMinHeight ?: d.touchTarget).clip(shape).background(rowBackground())
             .then(if (onClick != null && enabled) Modifier.carFocusHighlight(shape).clickable(onClick = onClick) else Modifier)
             .alpha(if (enabled) 1f else 0.38f)
-            .padding(start = if (radio != null) 8.dp else 20.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+            .padding(
+                start = cm?.rowHpadStart ?: if (radio != null) 8.dp else 20.dp,
+                end = cm?.rowHpadEnd ?: 12.dp,
+                top = cm?.rowVpad ?: 10.dp,
+                bottom = cm?.rowVpad ?: 10.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (radio != null) {
-            RadioButton(selected = radio, onClick = null, modifier = Modifier.scale(1.3f).padding(horizontal = 12.dp))
-            Spacer(Modifier.width(4.dp))
+            RadioButton(
+                selected = radio,
+                onClick = null,
+                modifier = Modifier.scale(if (compact) 1.05f else 1.3f)
+                    .padding(horizontal = if (compact) 4.dp else 12.dp),
+            )
+            Spacer(Modifier.width(if (compact) 2.dp else 4.dp))
         }
         val image = row.image
         val marker = row.metadata?.place?.marker
         if (image != null) {
             RowImage(row, image)
-            Spacer(Modifier.width(16.dp))
+            Spacer(Modifier.width(if (compact) 10.dp else 16.dp))
         } else if (marker != null) {
-            PlaceMarkerBadge(marker)
-            Spacer(Modifier.width(16.dp))
+            PlaceMarkerBadge(marker, if (compact && cm != null) cm.rowIconSize else 48.dp)
+            Spacer(Modifier.width(if (compact) 10.dp else 16.dp))
         }
-        Column(Modifier.weight(1f).padding(end = 8.dp)) {
-            CarTextView(row.title, style = MaterialTheme.typography.titleMedium, color = scheme.onSurface, maxLines = 2)
+        Column(Modifier.weight(1f).padding(end = if (compact) 6.dp else 8.dp)) {
+            if (cm != null) {
+                CarTextView(
+                    row.title,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = cm.rowTitleSp.sp,
+                        lineHeight = cm.rowTitleLineSp.sp,
+                    ),
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                )
+            } else {
+                CarTextView(row.title, style = MaterialTheme.typography.titleMedium, color = scheme.onSurface, maxLines = 2)
+            }
             val texts = row.texts
             texts.forEach { text ->
-                CarTextView(
-                    text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = scheme.onSurfaceVariant,
-                    maxLines = if (texts.size == 1) 2 else 1,
-                )
+                if (cm != null) {
+                    CarTextView(
+                        text,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = cm.secondarySp.sp,
+                            lineHeight = cm.secondaryLineSp.sp,
+                        ),
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                } else {
+                    CarTextView(
+                        text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = if (texts.size == 1) 2 else 1,
+                    )
+                }
             }
             row.progressBar?.let { bar ->
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
                 LinearProgressIndicator(
                     progress = bar.progress.coerceIn(0f, 1f),
-                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                    modifier = Modifier.fillMaxWidth().height(if (compact) 4.dp else 6.dp)
+                        .clip(RoundedCornerShape(3.dp)),
                     color = carColor(bar.color, scheme.primary),
                     trackColor = scheme.surfaceContainerHighest,
                 )
@@ -323,26 +444,35 @@ internal fun RowItem(row: Row, shape: Shape, radio: Boolean? = null, onSelect: (
             ActionView(action, ActionLook.Header)
         }
         if (row.numericDecoration != Row.NO_DECORATION && row.numericDecoration >= 0) {
+            val badgeSize = if (compact) 32.dp else 36.dp
             Box(
-                Modifier.padding(horizontal = 8.dp).heightIn(min = 36.dp).widthIn(min = 36.dp).clip(RoundedCornerShape(18.dp))
-                    .background(scheme.primaryContainer).padding(horizontal = 10.dp),
+                Modifier.padding(horizontal = if (compact) 6.dp else 8.dp)
+                    .heightIn(min = badgeSize).widthIn(min = badgeSize)
+                    .clip(RoundedCornerShape(badgeSize / 2))
+                    .background(scheme.primaryContainer).padding(horizontal = if (compact) 8.dp else 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(row.numericDecoration.toString(), style = MaterialTheme.typography.labelLarge, color = scheme.onPrimaryContainer)
+                Text(
+                    row.numericDecoration.toString(),
+                    style = if (compact) MaterialTheme.typography.labelMedium.copy(fontSize = 14.sp, lineHeight = 18.sp)
+                    else MaterialTheme.typography.labelLarge,
+                    color = scheme.onPrimaryContainer,
+                )
             }
         }
         row.endImage?.let { end ->
-            CarIconView(end, imageSize(row.rowEndImageType), Modifier.padding(horizontal = 8.dp), shape = RoundedCornerShape(10.dp))
+            val endSize = if (compact && cm != null) cm.rowIconSize else imageSize(row.rowEndImageType)
+            CarIconView(end, endSize, Modifier.padding(horizontal = if (compact) 4.dp else 8.dp), shape = RoundedCornerShape(if (compact) 8.dp else 10.dp))
         }
         if (toggle != null) {
-            ToggleSwitch(toggle, checked, setChecked)
+            ToggleSwitch(toggle, checked, setChecked, compact = compact)
         }
         if (row.isBrowsable) {
             Icon(
                 Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
                 tint = scheme.onSurfaceVariant,
-                modifier = Modifier.size(36.dp),
+                modifier = Modifier.size(if (compact) 24.dp else 36.dp),
             )
         }
     }
@@ -356,6 +486,8 @@ internal fun RowItem(row: Row, shape: Shape, radio: Boolean? = null, onSelect: (
 private fun ConversationRow(c: ConversationItem, shape: Shape) {
     val host = LocalTemplateHost.current
     val scheme = MaterialTheme.colorScheme
+    val compact = LocalCompact.current
+    val cm = if (compact) compactDimens() else null
     val messages = c.messages
     var open by remember(c.id) { mutableStateOf(false) }
     val onClick: (() -> Unit)? = if (host.driving || messages.isEmpty()) null else { {
@@ -363,22 +495,51 @@ private fun ConversationRow(c: ConversationItem, shape: Shape) {
         if (open) safeCall("onMarkAsRead") { c.conversationCallbackDelegate.sendMarkAsRead(host.done) }
     } }
     androidx.compose.foundation.layout.Row(
-        Modifier.fillMaxWidth().heightIn(min = LocalCarDimens.current.touchTarget).clip(shape).background(rowBackground())
+        Modifier.fillMaxWidth().heightIn(min = cm?.rowMinHeight ?: LocalCarDimens.current.touchTarget).clip(shape)
+            .background(rowBackground())
             .then(if (onClick != null) Modifier.carFocusHighlight(shape).clickable(onClick = onClick) else Modifier)
-            .padding(start = 20.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+            .padding(
+                start = cm?.rowHpadStart ?: 20.dp,
+                end = cm?.rowHpadEnd ?: 12.dp,
+                top = cm?.rowVpad ?: 10.dp,
+                bottom = cm?.rowVpad ?: 10.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         c.icon?.let {
-            CarIconView(it, imageSize(Row.IMAGE_TYPE_SMALL), shape = CircleShape, contentScale = ContentScale.Crop)
-            Spacer(Modifier.width(16.dp))
+            CarIconView(
+                it,
+                if (cm != null) cm.rowIconSize else imageSize(Row.IMAGE_TYPE_SMALL),
+                shape = CircleShape,
+                contentScale = ContentScale.Crop,
+            )
+            Spacer(Modifier.width(if (compact) 10.dp else 16.dp))
         }
-        Column(Modifier.weight(1f).padding(end = 8.dp)) {
-            CarTextView(c.title, style = MaterialTheme.typography.titleMedium, color = scheme.onSurface)
-            when {
-                host.driving -> Text(
-                    if (messages.size == 1) stringResource(R.string.msg_message_count_one) else stringResource(R.string.msg_message_count_many, messages.size),
-                    style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant,
+        Column(Modifier.weight(1f).padding(end = if (compact) 6.dp else 8.dp)) {
+            if (cm != null) {
+                CarTextView(
+                    c.title,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = cm.rowTitleSp.sp,
+                        lineHeight = cm.rowTitleLineSp.sp,
+                    ),
+                    color = scheme.onSurface,
+                    maxLines = 1,
                 )
+            } else {
+                CarTextView(c.title, style = MaterialTheme.typography.titleMedium, color = scheme.onSurface)
+            }
+            when {
+                host.driving -> {
+                    val style = if (cm != null) {
+                        MaterialTheme.typography.bodyMedium.copy(fontSize = cm.secondarySp.sp, lineHeight = cm.secondaryLineSp.sp)
+                    } else MaterialTheme.typography.bodyMedium
+                    Text(
+                        if (messages.size == 1) stringResource(R.string.msg_message_count_one) else stringResource(R.string.msg_message_count_many, messages.size),
+                        style = style,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
                 open -> messages.takeLast(5).forEach { ConversationMessage(c, it, maxLines = 4) }
                 else -> messages.lastOrNull()?.let { ConversationMessage(c, it, maxLines = 1) }
             }
@@ -398,25 +559,32 @@ private fun ConversationMessage(c: ConversationItem, m: CarMessage, maxLines: In
 }
 
 @Composable
-private fun ToggleSwitch(toggle: Toggle, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun ToggleSwitch(toggle: Toggle, checked: Boolean, onChange: (Boolean) -> Unit, compact: Boolean = false) {
     Switch(
         checked = checked,
         onCheckedChange = onChange,
         enabled = toggle.isEnabled,
         // the default switch is phone-sized: scale it to car targets
-        modifier = Modifier.padding(horizontal = 14.dp).scale(1.25f),
+        modifier = Modifier.padding(horizontal = if (compact) 6.dp else 14.dp).scale(if (compact) 1.05f else 1.25f),
     )
 }
 
 @Composable
 private fun RowImage(row: Row, image: androidx.car.app.model.CarIcon) {
     val type = row.rowImageType
-    val size = imageSize(type)
+    val compact = LocalCompact.current
+    val size = if (compact) {
+        val cm = compactDimens()
+        when (type) {
+            Row.IMAGE_TYPE_EXTRA_SMALL, Row.IMAGE_TYPE_ICON -> cm.rowIconSize
+            else -> cm.rowImageSize
+        }
+    } else imageSize(type)
     val photo = type == Row.IMAGE_TYPE_LARGE || type == Row.IMAGE_TYPE_MEDIUM || type == Row.IMAGE_TYPE_SMALL
     CarIconView(
         image,
         size,
-        shape = if (photo) RoundedCornerShape(if (size >= 64.dp) 14.dp else 10.dp) else null,
+        shape = if (photo) RoundedCornerShape(if (size >= 64.dp) 14.dp else if (compact) 8.dp else 10.dp) else null,
         contentScale = if (photo) ContentScale.Crop else ContentScale.Fit,
     )
 }

@@ -89,7 +89,7 @@ private fun Context.hasPhonePermissions() =
  * to "Recents" keeps dialling an arbitrary number reachable without it, while parked.
  */
 @Composable
-internal fun PhoneScreen(runtime: CarRuntime, duskLayout: Boolean = false, modifier: Modifier) {
+internal fun PhoneScreen(runtime: CarRuntime, modifier: Modifier, duskLayout: Boolean = false) {
     val context = LocalContext.current
     val driving = runtime.ui.drivingRestricted
     var phonePermissions by remember { mutableStateOf(context.hasPhonePermissions()) }

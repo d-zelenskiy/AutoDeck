@@ -224,7 +224,7 @@ fun DashSettingRow(
     }
 }
 
-data class DashChoice<T>(val value: T, val label: String)
+data class DashChoice<T>(val value: T, val label: String, val supporting: String? = null)
 
 /**
  * Dashboard-styled single-choice dialog replacing the stock AlertDialog/RadioButton picker.
@@ -292,15 +292,25 @@ fun <T> DashChoiceDialog(
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                option.label,
-                                color = if (isSelected) Dash.Text else Dash.Muted,
-                                fontSize = 16.sp,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    option.label,
+                                    color = if (isSelected) Dash.Text else Dash.Muted,
+                                    fontSize = 16.sp,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (option.supporting != null) {
+                                    Text(
+                                        option.supporting,
+                                        color = Dash.Muted,
+                                        fontSize = 12.sp,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                             if (isSelected) {
                                 Spacer(Modifier.width(8.dp))
                                 Icon(

@@ -69,6 +69,12 @@ class CarDisplay(
         } else {
             existing.resize(w, h, dpi)
             existing.surface = ownSurface
+            // Keep a live Car Apps Presentation and let it adopt the resized display's config.
+            if (mode == Mode.CARAPPS) {
+                (presentation as? CarAppsPresentation)?.syncDisplayConfig()
+                // Also after the display resize has propagated its new metrics.
+                main.post { (presentation as? CarAppsPresentation)?.syncDisplayConfig() }
+            }
         }
         mirrorDisplay?.let {
             it.resize(w, h, dpi)

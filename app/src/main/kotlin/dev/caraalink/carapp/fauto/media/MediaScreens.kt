@@ -3,15 +3,20 @@ package dev.caraalink.carapp.fauto.media
 import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.os.Build
 import android.view.Display
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -54,12 +59,18 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -75,7 +86,13 @@ import dev.caraalink.carapp.fauto.ui.theme.LocalCarDimens
  * browse tree, the now-playing view, the queue or the search keyboard.
  */
 @Composable
-internal fun MediaAppScreen(hub: DefaultMediaHub, app: MediaApp, driving: Boolean, modifier: Modifier) {
+internal fun MediaAppScreen(
+    hub: DefaultMediaHub,
+    app: MediaApp,
+    driving: Boolean,
+    modifier: Modifier,
+    onExit: () -> Unit,
+) {
     LaunchedEffect(app.service) { hub.select(app) }
     val current by hub.connection.collectAsState()
     val connection = current?.takeIf { it.app.service == app.service }
@@ -97,37 +114,148 @@ internal fun MediaAppScreen(hub: DefaultMediaHub, app: MediaApp, driving: Boolea
             if (connection.state.value.info?.playing == true) ui.view = MediaView.NOW_PLAYING
         }
     }
-    BackHandler(enabled = ui.canGoBack) { ui.back() }
+    val failed = status as? MediaConnection.Status.Failed
+    val restrictedFallback = failed?.error?.restricted == true
+    val sessions by hub.sessionSources.collectAsState()
+    val restrictedSession = if (restrictedFallback) sessions.firstOrNull { it.packageName == app.packageName } else null
+    val restrictedQueue = restrictedFallback && restrictedSession != null && ui.view == MediaView.QUEUE
+    // The restricted session can disappear while the queue is open: fall back to the player view
+    // (not the queue's title/back branch) so Back leaves to the dashboard cleanly.
+    LaunchedEffect(restrictedFallback, restrictedSession, ui.view) {
+        if (restrictedFallback && restrictedSession == null && ui.view == MediaView.QUEUE) {
+            ui.view = MediaView.NOW_PLAYING
+        }
+    }
+    // Restricted fallback: queue closes to the player, otherwise the back control leaves to the
+    // dashboard. Normal views pop their own stack and exit from the root.
+    val onBack: () -> Unit = {
+        when {
+            restrictedQueue -> ui.view = MediaView.NOW_PLAYING
+            restrictedFallback -> onExit()
+            ui.canGoBack -> ui.back()
+            else -> onExit()
+        }
+    }
+    BackHandler(enabled = true) { onBack() }
 
-    Column(modifier.background(MaterialTheme.colorScheme.background)) {
-        TopBar(app, ui, status, source)
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            val failed = status as? MediaConnection.Status.Failed
-            if (failed?.error?.restricted == true) {
-                val sessions by hub.sessionSources.collectAsState()
-                RestrictedMediaBody(
-                    hub = hub,
-                    app = app,
-                    error = failed.error,
-                    session = sessions.firstOrNull { it.packageName == app.packageName },
-                    onRetry = connection::retry,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                return@Box
+    val restrictedStateFlow = restrictedSession?.state
+    val restrictedState: SourceState? by if (restrictedStateFlow != null) {
+        restrictedStateFlow.collectAsState()
+    } else {
+        remember { mutableStateOf(null) }
+    }
+    // The player backdrop is full-bleed behind the top bar; browse/search and the restricted
+    // no-session error stay on the flat background. A restricted session's own art backs the
+    // restricted player/queue.
+    val backdropVisible = (ui.view == MediaView.NOW_PLAYING || ui.view == MediaView.QUEUE) &&
+        !(restrictedFallback && failed != null && restrictedSession == null)
+    val backdropArt = if (restrictedFallback && restrictedSession != null) {
+        restrictedState?.info?.art
+    } else {
+        source.info?.art
+    }
+
+    Box(modifier.background(MaterialTheme.colorScheme.background)) {
+        AnimatedVisibility(
+            visible = backdropVisible,
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(120)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Crossfade(targetState = backdropArt, animationSpec = tween(400), label = "media-backdrop-art") { art ->
+                MediaBackdrop(art)
             }
-            AnimatedContent(
-                targetState = ui.view,
-                transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
-                label = "media-view",
-            ) { view ->
-                when (view) {
-                    MediaView.BROWSE -> BrowseBody(hub, ui, status, source)
-                    MediaView.NOW_PLAYING -> NowPlayingView(hub, connection, source) { ui.view = it }
-                    MediaView.QUEUE -> QueueView(connection, source) { ui.view = MediaView.NOW_PLAYING }
-                    MediaView.SEARCH -> SearchView(ui, driving)
+        }
+        Column(Modifier.fillMaxSize()) {
+            // No background or divider: the screen backdrop (or flat base) shows behind the bar.
+            TopBar(
+                app, ui, status, source, onBack,
+                queueVisible = if (restrictedFallback) restrictedQueue else ui.view == MediaView.QUEUE,
+            )
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                if (restrictedFallback && failed != null) {
+                    RestrictedMediaBody(
+                        hub = hub,
+                        app = app,
+                        error = failed.error,
+                        session = restrictedSession,
+                        ui = ui,
+                        onRetry = connection::retry,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    return@Box
+                }
+                AnimatedContent(
+                    targetState = ui.view,
+                    transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
+                    label = "media-view",
+                ) { view ->
+                    when (view) {
+                        MediaView.BROWSE -> BrowseBody(hub, ui, status, source)
+                        MediaView.NOW_PLAYING -> NowPlayingView(hub, connection, source, { ui.view = it }, app)
+                        MediaView.QUEUE -> QueueView(connection, source) { ui.view = MediaView.NOW_PLAYING }
+                        MediaView.SEARCH -> SearchView(ui, driving)
+                    }
                 }
             }
         }
+    }
+}
+
+/** Full-bleed soft backdrop: album art wash, vertical scrim and two ambient radial glows. */
+@Composable
+private fun MediaBackdrop(art: Bitmap?) {
+    val cs = MaterialTheme.colorScheme
+    val night = cs.background.luminance() < 0.5f
+    Box(Modifier.fillMaxSize().background(cs.background)) {
+        if (art != null) {
+            val wash = remember(art) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || art.width <= 0 || art.height <= 0) art
+                else runCatching { Bitmap.createScaledBitmap(art, 32, 32, true) }.getOrDefault(art)
+            }
+            val imageModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Modifier.fillMaxSize().blur(48.dp)
+            } else {
+                Modifier.fillMaxSize()
+            }
+            Image(
+                wash.asImageBitmap(), null, imageModifier,
+                contentScale = ContentScale.Crop,
+                alpha = if (night) 0.30f else 0.12f,
+            )
+        }
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    listOf(
+                        cs.background.copy(alpha = 0.30f),
+                        cs.background.copy(alpha = 0.62f),
+                        cs.background.copy(alpha = 0.90f),
+                    ),
+                ),
+            ),
+        )
+        val primaryAlpha = if (night) 0.24f else 0.10f
+        val tertiaryAlpha = if (night) 0.16f else 0.08f
+        Box(
+            Modifier.fillMaxSize().drawBehind {
+                val radius = maxOf(size.width, size.height) * 0.78f
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(cs.primary.copy(alpha = primaryAlpha), Color.Transparent),
+                        center = Offset(size.width * 0.04f, size.height * 0.96f),
+                        radius = radius,
+                    ),
+                )
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(cs.tertiary.copy(alpha = tertiaryAlpha), Color.Transparent),
+                        center = Offset(size.width * 0.96f, size.height * 0.04f),
+                        radius = radius,
+                    ),
+                )
+            },
+        )
     }
 }
 
@@ -142,31 +270,18 @@ private fun RestrictedMediaBody(
     app: MediaApp,
     error: MediaError,
     session: PlaybackSource?,
+    ui: MediaUi,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (session != null) {
         val state by session.state.collectAsState()
-        var showQueue by remember { mutableStateOf(false) }
-        val waveLabel = stringResource(R.string.media_my_wave_short)
-        val waveQuery = stringResource(R.string.media_my_wave_query)
-        // Yandex Music refuses third-party browsing but still accepts play-from-search on its
-        // media session ("Моя волна"), and exposes the current queue through MediaSessionManager.
-        val shown = if (session.packageName == "ru.yandex.music") {
-            state.copy(
-                actions = listOf(
-                    CustomAction("my_wave", waveLabel, null) { session.playFromSearch(waveQuery) },
-                ) + state.actions,
-            )
+        if (ui.view == MediaView.QUEUE) {
+            QueueView(session, state) { ui.view = MediaView.NOW_PLAYING }
         } else {
-            state
-        }
-        if (showQueue) {
-            QueueView(session, state) { showQueue = false }
-        } else {
-            NowPlayingView(hub, session, shown) { view ->
-                if (view == MediaView.QUEUE) showQueue = true else onRetry()
-            }
+            NowPlayingView(hub, session, state, { view ->
+                if (view == MediaView.QUEUE) ui.view = MediaView.QUEUE else onRetry()
+            }, app)
         }
         return
     }
@@ -209,23 +324,36 @@ private fun openOnPhone(context: Context, packageName: String) {
 }
 
 @Composable
-private fun TopBar(app: MediaApp, ui: MediaUi, status: MediaConnection.Status, source: SourceState) {
+private fun TopBar(
+    app: MediaApp,
+    ui: MediaUi,
+    status: MediaConnection.Status,
+    source: SourceState,
+    onBack: () -> Unit,
+    queueVisible: Boolean = ui.view == MediaView.QUEUE,
+) {
     val d = LocalCarDimens.current
+    // Restricted-session fallback body is already the player, so the top bar uses the player
+    // variant there too (and omits the browse button / now-playing chip).
+    val restrictedFallback = (status as? MediaConnection.Status.Failed)?.error?.restricted == true
+    val playerView = ui.view == MediaView.NOW_PLAYING || restrictedFallback
     Row(
         Modifier.fillMaxWidth().height(d.touchTarget + 16.dp).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (ui.canGoBack) {
-            CircleButton(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.common_back), onClick = ui::back)
-        } else {
-            Box(Modifier.size(d.touchTarget), contentAlignment = Alignment.Center) { AppBadge(app, 48) }
+        // Always give a visible exit: back to the previous media view, queue to the player, or
+        // out to the dashboard from the root/restricted player.
+        CircleButton(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.common_back), onClick = onBack)
+        if (playerView || !ui.canGoBack) {
+            Spacer(Modifier.width(8.dp))
+            AppBadge(app, 44, ring = playerView)
         }
         Spacer(Modifier.width(12.dp))
         val tabs = ui.tabs
         Box(Modifier.weight(1f)) {
             when {
-                ui.view == MediaView.NOW_PLAYING -> Title(app.label)
-                ui.view == MediaView.QUEUE -> Title(stringResource(R.string.media_queue_title))
+                queueVisible -> Title(stringResource(R.string.media_queue_title))
+                playerView -> Title(app.label)
                 ui.view == MediaView.SEARCH -> Title(ui.query.ifEmpty { stringResource(R.string.media_search_app, app.label) })
                 ui.stack.isNotEmpty() -> Title(ui.stack.last().title)
                 !tabs.isNullOrEmpty() -> Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -235,13 +363,24 @@ private fun TopBar(app: MediaApp, ui: MediaUi, status: MediaConnection.Status, s
             }
         }
         val ready = status as? MediaConnection.Status.Ready
-        if (ready?.searchSupported == true && ui.view == MediaView.BROWSE) {
-            CircleButton(Icons.Rounded.Search, stringResource(R.string.media_action_search), onClick = { ui.view = MediaView.SEARCH })
-        }
-        if (ui.view == MediaView.NOW_PLAYING) {
-            CircleButton(Icons.Rounded.LibraryMusic, stringResource(R.string.media_action_browse), onClick = { ui.view = MediaView.BROWSE })
-        } else if (ui.view == MediaView.BROWSE && source.info != null) {
-            NowPlayingChip(source) { ui.view = MediaView.NOW_PLAYING }
+        if (playerView) {
+            if (!restrictedFallback) {
+                GlassCircleButton(
+                    Icons.Rounded.LibraryMusic,
+                    stringResource(R.string.media_action_browse),
+                    onClick = { ui.view = MediaView.BROWSE },
+                    size = d.touchTarget,
+                    visualSize = 64.dp,
+                    iconSize = 32.dp,
+                )
+            }
+        } else {
+            if (ready?.searchSupported == true && ui.view == MediaView.BROWSE) {
+                CircleButton(Icons.Rounded.Search, stringResource(R.string.media_action_search), onClick = { ui.view = MediaView.SEARCH })
+            }
+            if (ui.view == MediaView.BROWSE && source.info != null) {
+                NowPlayingChip(source) { ui.view = MediaView.NOW_PLAYING }
+            }
         }
     }
 }
@@ -252,11 +391,22 @@ private fun Title(text: String) {
 }
 
 @Composable
-internal fun AppBadge(app: MediaApp, sizeDp: Int) {
+internal fun AppBadge(app: MediaApp, sizeDp: Int, ring: Boolean = false) {
+    val primary = MaterialTheme.colorScheme.primary
+    val badge = Modifier.size(sizeDp.dp)
+        .then(
+            if (ring) {
+                Modifier.drawBehind {
+                    drawCircle(primary.copy(alpha = 0.16f), radius = size.minDimension * 0.72f)
+                }
+            } else Modifier,
+        )
+        .clip(CircleShape)
+        .then(if (ring) Modifier.border(1.5.dp, primary.copy(alpha = 0.55f), CircleShape) else Modifier)
     if (app.icon != null) {
-        Image(app.icon.asImageBitmap(), app.label, Modifier.size(sizeDp.dp).clip(CircleShape))
+        Image(app.icon.asImageBitmap(), app.label, badge)
     } else {
-        Box(Modifier.size(sizeDp.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
+        Box(badge.background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
             Text(app.label.take(1), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
         }
     }

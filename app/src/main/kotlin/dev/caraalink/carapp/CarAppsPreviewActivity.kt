@@ -43,23 +43,20 @@ class CarAppsPreviewActivity : ComponentActivity() {
             primary = false,
             phoneScreenAllowed = false,
         )
-        val dm = resources.displayMetrics
-        runtime.screenWidthDp = CAR_PREVIEW_WIDTH_DP.toInt()
-        runtime.screenHeightDp = CAR_PREVIEW_HEIGHT_DP.toInt()
-        // Match the density CarPreviewCanvas renders with, so hosted Car App Library apps and map
-        // surfaces get the same scale as the surrounding car UI.
-        val wDp = dm.widthPixels / dm.density
-        val hDp = dm.heightPixels / dm.density
-        val previewScale = minOf(maxOf(wDp, hDp) / CAR_PREVIEW_WIDTH_DP, minOf(wDp, hDp) / CAR_PREVIEW_HEIGHT_DP)
-            .takeIf { it.isFinite() && it > 0f } ?: 1f
-        runtime.densityDpi = (dm.densityDpi * previewScale).toInt().coerceAtLeast(120)
+        // Logical size first; the canvas reports the effective density from its actual scale, so
+        // the preview and hosted Car App Library apps share the same dpi after any window change.
+        runtime.updateDisplayConfig(CAR_PREVIEW_WIDTH_DP.toInt(), CAR_PREVIEW_HEIGHT_DP.toInt(), resources.displayMetrics.densityDpi.coerceAtLeast(120))
         runtime.carNightMode((resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES)
         runtime.exitToCar = { finish() }
         runtime.start()
         setContent {
             PhoneTheme(dark = true) {
                 AutoPermissionPrompt {
-                    CarPreviewCanvas {
+                    CarPreviewCanvas(
+                        onDensityChanged = { dpi ->
+                            runtime.updateDisplayConfig(CAR_PREVIEW_WIDTH_DP.toInt(), CAR_PREVIEW_HEIGHT_DP.toInt(), dpi)
+                        },
+                    ) {
                         runtime.Root(Modifier.fillMaxSize())
                     }
                 }
@@ -67,7 +64,7 @@ class CarAppsPreviewActivity : ComponentActivity() {
         }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (runtime.ui.screen == CarScreen.Dashboard && runtime.ui.assistantAppId == null) finish() else runtime.back()
+                if (runtime.ui.screen == CarScreen.Dashboard && runtime.ui.assistantAppId == null && !runtime.ui.assistantVoice) finish() else runtime.back()
             }
         })
     }

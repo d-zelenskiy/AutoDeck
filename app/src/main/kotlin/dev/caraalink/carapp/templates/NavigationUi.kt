@@ -24,8 +24,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DirectionsBoat
 import androidx.compose.material.icons.rounded.ForkLeft
@@ -78,8 +80,30 @@ import java.util.TimeZone
 @Composable
 internal fun NavigationTemplateView(t: NavigationTemplate) {
     MapScaffold(t.actionStrip, t.mapActionStrip, t.panModeDelegate) {
+        val compact = LocalCompact.current
         val info = t.navigationInfo
         val estimate = t.destinationTravelEstimate
+        if (compact) {
+            val width = compactPanelWidth(maxWidth.value).dp
+            // Route info has priority: stack the cards in one scrollable side-panel column so
+            // the turn card and trip estimate never overlap at narrow widths or large fonts.
+            Column(
+                Modifier.align(Alignment.TopStart).width(width)
+                    .heightIn(max = maxHeight)
+                    .verticalScroll(rememberScrollState())
+                    .obstructsMap(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                when (info) {
+                    is RoutingInfo -> RoutingCard(info, t.backgroundColor, Modifier.fillMaxWidth())
+                    is MessageInfo -> MessageInfoCard(info, t.backgroundColor, Modifier.fillMaxWidth())
+                }
+                if (estimate != null) {
+                    TravelEstimateCard(estimate, Modifier.fillMaxWidth())
+                }
+            }
+            return@MapScaffold
+        }
         val width = if (narrow) maxWidth else panelWidth()
         val top = Modifier.align(Alignment.TopStart).width(width)
         when (info) {
@@ -109,36 +133,70 @@ private fun turnCardColors(background: CarColor?): Pair<Color, Color> {
 @Composable
 private fun RoutingCard(info: RoutingInfo, background: CarColor?, modifier: Modifier) {
     val (bg, fg) = turnCardColors(background)
+    val compact = LocalCompact.current
     val r = LocalCarDimens.current.cardRadius
-    Column(modifier.shadow(8.dp, RoundedCornerShape(r)).clip(RoundedCornerShape(r)).background(bg)) {
+    Column(modifier.shadow(if (compact) 3.dp else 8.dp, RoundedCornerShape(r)).clip(RoundedCornerShape(r)).background(bg)) {
         val step = info.currentStep
         if (info.isLoading || step == null) {
-            Box(Modifier.fillMaxWidth().height(140.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(Modifier.size(48.dp), color = fg, strokeWidth = 5.dp)
+            Box(Modifier.fillMaxWidth().height(if (compact) 72.dp else 140.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(
+                    Modifier.size(if (compact) 32.dp else 48.dp),
+                    color = fg,
+                    strokeWidth = if (compact) 4.dp else 5.dp,
+                )
             }
             return@Column
         }
-        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            ManeuverIcon(step.maneuver, 76.dp, fg)
-            Spacer(Modifier.width(18.dp))
+        Row(
+            Modifier.fillMaxWidth().padding(
+                start = if (compact) 12.dp else 20.dp,
+                end = if (compact) 12.dp else 20.dp,
+                top = if (compact) 10.dp else 18.dp,
+                bottom = if (compact) 8.dp else 14.dp,
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ManeuverIcon(step.maneuver, if (compact) 44.dp else 76.dp, fg)
+            Spacer(Modifier.width(if (compact) 12.dp else 18.dp))
             Column(Modifier.weight(1f)) {
                 info.currentDistance?.let { d ->
                     Text(
                         CarFormat.distance(d.displayDistance, d.displayUnit),
-                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.SemiBold, fontSize = 36.sp, lineHeight = 42.sp),
+                        style = if (compact) {
+                            MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 28.sp, lineHeight = 34.sp)
+                        } else {
+                            MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.SemiBold, fontSize = 36.sp, lineHeight = 42.sp)
+                        },
                         color = fg,
                         maxLines = 1,
                     )
                 }
                 val cue = if (!CarText.isNullOrEmpty(step.cue)) step.cue else step.road
-                CarTextView(cue, style = MaterialTheme.typography.titleLarge, color = fg, maxLines = 2)
+                if (compact) {
+                    CarTextView(
+                        cue,
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, lineHeight = 20.sp),
+                        color = fg,
+                        maxLines = 2,
+                    )
+                } else {
+                    CarTextView(cue, style = MaterialTheme.typography.titleLarge, color = fg, maxLines = 2)
+                }
             }
         }
         val dim = Color.Black.copy(alpha = 0.16f)
         LanesStrip(step, fg, dim)
         info.junctionImage?.let { junction ->
-            Box(Modifier.fillMaxWidth().background(dim).padding(12.dp), contentAlignment = Alignment.Center) {
-                CarIconView(junction, 160.dp, widthFactor = 2f, shape = RoundedCornerShape(16.dp))
+            Box(
+                Modifier.fillMaxWidth().background(dim).padding(if (compact) 6.dp else 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                CarIconView(
+                    junction,
+                    if (compact) 96.dp else 160.dp,
+                    widthFactor = 2f,
+                    shape = RoundedCornerShape(if (compact) 10.dp else 16.dp),
+                )
             }
         }
         info.nextStep?.let { next -> NextStepStrip(next, fg, dim) }
@@ -150,9 +208,16 @@ private fun LanesStrip(step: Step, fg: Color, bg: Color) {
     val lanesImage = step.lanesImage
     val lanes = step.lanes
     if (lanesImage == null && lanes.isEmpty()) return
-    Box(Modifier.fillMaxWidth().background(bg).padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+    val compact = LocalCompact.current
+    Box(
+        Modifier.fillMaxWidth().background(bg).padding(
+            horizontal = if (compact) 10.dp else 16.dp,
+            vertical = if (compact) 4.dp else 8.dp,
+        ),
+        contentAlignment = Alignment.Center,
+    ) {
         if (lanesImage != null) {
-            CarIconView(lanesImage, 44.dp, widthFactor = 6f, monochromeTint = fg)
+            CarIconView(lanesImage, if (compact) 32.dp else 44.dp, widthFactor = 6f, monochromeTint = fg)
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { lanes.forEach { LaneIcon(it, fg) } }
         }
@@ -168,21 +233,36 @@ private fun LaneIcon(lane: Lane, fg: Color) {
         laneVector(shown?.shape ?: LaneDirection.SHAPE_STRAIGHT),
         contentDescription = null,
         tint = if (recommended != null) fg else fg.copy(alpha = 0.35f),
-        modifier = Modifier.size(40.dp),
+        modifier = Modifier.size(if (LocalCompact.current) 28.dp else 40.dp),
     )
 }
 
 @Composable
 private fun NextStepStrip(next: Step, fg: Color, bg: Color) {
+    val compact = LocalCompact.current
     Row(
-        Modifier.fillMaxWidth().background(bg).heightIn(min = 56.dp).padding(horizontal = 20.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().background(bg)
+            .heightIn(min = if (compact) 48.dp else 56.dp)
+            .padding(horizontal = if (compact) 10.dp else 20.dp, vertical = if (compact) 6.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(stringResource(R.string.nav_next_step_then), style = MaterialTheme.typography.labelLarge, color = fg.copy(alpha = 0.8f))
-        Spacer(Modifier.width(12.dp))
-        ManeuverIcon(next.maneuver, 32.dp, fg)
-        Spacer(Modifier.width(12.dp))
-        CarTextView(if (!CarText.isNullOrEmpty(next.cue)) next.cue else next.road, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = fg)
+        Text(
+            stringResource(R.string.nav_next_step_then),
+            style = if (compact) MaterialTheme.typography.labelMedium.copy(fontSize = 14.sp, lineHeight = 18.sp)
+            else MaterialTheme.typography.labelLarge,
+            color = fg.copy(alpha = 0.8f),
+        )
+        Spacer(Modifier.width(if (compact) 8.dp else 12.dp))
+        ManeuverIcon(next.maneuver, if (compact) 24.dp else 32.dp, fg)
+        Spacer(Modifier.width(if (compact) 8.dp else 12.dp))
+        CarTextView(
+            if (!CarText.isNullOrEmpty(next.cue)) next.cue else next.road,
+            Modifier.weight(1f),
+            style = if (compact) MaterialTheme.typography.labelMedium.copy(fontSize = 14.sp, lineHeight = 18.sp)
+            else MaterialTheme.typography.labelLarge,
+            color = fg,
+            maxLines = if (compact) 1 else 1,
+        )
     }
 }
 
@@ -257,18 +337,35 @@ private fun laneVector(shape: Int): ImageVector = when (shape) {
 @Composable
 private fun MessageInfoCard(info: MessageInfo, background: CarColor?, modifier: Modifier) {
     val (bg, fg) = turnCardColors(background)
+    val compact = LocalCompact.current
     val r = LocalCarDimens.current.cardRadius
     Row(
-        modifier.shadow(8.dp, RoundedCornerShape(r)).clip(RoundedCornerShape(r)).background(bg).padding(20.dp),
+        modifier.shadow(if (compact) 3.dp else 8.dp, RoundedCornerShape(r)).clip(RoundedCornerShape(r)).background(bg)
+            .padding(if (compact) 12.dp else 20.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         info.image?.let {
-            CarIconView(it, 64.dp, monochromeTint = fg)
-            Spacer(Modifier.width(18.dp))
+            CarIconView(it, if (compact) 40.dp else 64.dp, monochromeTint = fg)
+            Spacer(Modifier.width(if (compact) 12.dp else 18.dp))
         }
         Column(Modifier.weight(1f)) {
-            CarTextView(info.title, style = MaterialTheme.typography.titleLarge, color = fg, maxLines = 2)
-            CarTextView(info.text, style = MaterialTheme.typography.bodyMedium, color = fg.copy(alpha = 0.85f), maxLines = 3)
+            if (compact) {
+                CarTextView(
+                    info.title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, lineHeight = 20.sp),
+                    color = fg,
+                    maxLines = 2,
+                )
+                CarTextView(
+                    info.text,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 14.sp, lineHeight = 18.sp),
+                    color = fg.copy(alpha = 0.85f),
+                    maxLines = 2,
+                )
+            } else {
+                CarTextView(info.title, style = MaterialTheme.typography.titleLarge, color = fg, maxLines = 2)
+                CarTextView(info.text, style = MaterialTheme.typography.bodyMedium, color = fg.copy(alpha = 0.85f), maxLines = 3)
+            }
         }
     }
 }
@@ -278,39 +375,62 @@ private fun MessageInfoCard(info: MessageInfo, background: CarColor?, modifier: 
 private fun TravelEstimateCard(estimate: TravelEstimate, modifier: Modifier) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
+    val compact = LocalCompact.current
     val r = LocalCarDimens.current.cardRadius
     val arrival = remember(estimate.arrivalTimeAtDestination) { estimate.arrivalTimeAtDestination?.let { arrivalText(it, context) } }
     val remaining = CarFormat.duration(estimate.remainingTimeSeconds)
     val distance = estimate.remainingDistance?.let { CarFormat.distance(it.displayDistance, it.displayUnit) }
+    val valueStyle = if (compact) {
+        MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 18.sp)
+    } else MaterialTheme.typography.titleMedium
     Row(
-        modifier.shadow(8.dp, RoundedCornerShape(r)).clip(RoundedCornerShape(r)).background(scheme.surfaceContainer)
-            .heightIn(min = LocalCarDimens.current.touchTarget).padding(horizontal = 22.dp, vertical = 12.dp),
+        modifier.shadow(if (compact) 3.dp else 8.dp, RoundedCornerShape(r)).clip(RoundedCornerShape(r))
+            .background(scheme.surfaceContainer)
+            .heightIn(min = if (compact) 48.dp else LocalCarDimens.current.touchTarget)
+            .padding(horizontal = if (compact) 12.dp else 22.dp, vertical = if (compact) 8.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
             if (arrival != null) {
-                Text(arrival, style = MaterialTheme.typography.headlineSmall, color = scheme.onSurface, maxLines = 1)
+                Text(
+                    arrival,
+                    style = if (compact) MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, lineHeight = 20.sp)
+                    else MaterialTheme.typography.headlineSmall,
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (remaining != null) {
-                    Text(remaining, style = MaterialTheme.typography.titleMedium, color = carColor(estimate.remainingTimeColor, scheme.primary), maxLines = 1)
+                    Text(remaining, style = valueStyle, color = carColor(estimate.remainingTimeColor, scheme.primary), maxLines = 1)
                 }
                 if (remaining != null && distance != null) {
-                    Text("  ·  ", style = MaterialTheme.typography.titleMedium, color = scheme.onSurfaceVariant)
+                    Text("  ·  ", style = valueStyle, color = scheme.onSurfaceVariant)
                 }
                 if (distance != null) {
-                    Text(distance, style = MaterialTheme.typography.titleMedium, color = carColor(estimate.remainingDistanceColor, scheme.onSurfaceVariant), maxLines = 1)
+                    Text(
+                        distance,
+                        style = valueStyle,
+                        color = carColor(estimate.remainingDistanceColor, scheme.onSurfaceVariant),
+                        maxLines = 1,
+                    )
                 }
             }
         }
         val tripText = estimate.tripText
         val tripIcon = estimate.tripIcon
         if (tripIcon != null || tripText != null) {
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(if (compact) 8.dp else 12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                tripIcon?.let { CarIconView(it, 32.dp, monochromeTint = scheme.onSurfaceVariant) }
-                if (tripIcon != null && tripText != null) Spacer(Modifier.width(8.dp))
-                CarTextView(tripText, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, maxLines = 2)
+                tripIcon?.let { CarIconView(it, if (compact) 24.dp else 32.dp, monochromeTint = scheme.onSurfaceVariant) }
+                if (tripIcon != null && tripText != null) Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
+                CarTextView(
+                    tripText,
+                    style = if (compact) MaterialTheme.typography.labelMedium.copy(fontSize = 14.sp, lineHeight = 18.sp)
+                    else MaterialTheme.typography.labelLarge,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = if (compact) 1 else 2,
+                )
             }
         }
     }

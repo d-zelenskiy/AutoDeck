@@ -24,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -136,6 +137,36 @@ internal fun AppIconView(size: Dp, modifier: Modifier = Modifier) {
 private fun CarIcon.isResource(): Boolean =
     runCatching { icon?.type == IconCompat.TYPE_RESOURCE }.getOrDefault(false)
 
+/**
+ * Loads a CarIcon through a custom [load] (e.g. the bottom bar's maneuver icon via IconLoader)
+ * with the same content-keyed cache, night handling and off-main-thread loading as CarIconView.
+ */
+@Composable
+internal fun rememberLoadedCarIcon(
+    icon: CarIcon,
+    sizePx: Int,
+    night: Boolean,
+    owner: String?,
+    load: (CarIcon, Int) -> ImageBitmap?,
+): ImageBitmap? {
+    val cacheKey: Any = remember(Same(icon), sizePx, owner, night) {
+        contentKey(icon, night)?.let { "loaded:$owner:$it@$sizePx" } ?: Same(icon)
+    }
+    var bitmap by remember { mutableStateOf(IconCache.get(cacheKey)) }
+    val currentLoad by rememberUpdatedState(load)
+    LaunchedEffect(cacheKey) {
+        val cached = IconCache.get(cacheKey)
+        if (cached != null) {
+            bitmap = cached
+            return@LaunchedEffect
+        }
+        val loaded = withContext(Dispatchers.IO) { runCatching { currentLoad(icon, sizePx) }.getOrNull() }
+        if (loaded != null) IconCache.put(cacheKey, loaded)
+        bitmap = loaded
+    }
+    return bitmap
+}
+
 /** Loads (and caches) the bitmap of a custom CarIcon; keeps showing the previous one while loading. */
 @Composable
 private fun rememberCarIconBitmap(icon: CarIcon, sizePx: Int, key: Any? = null): ImageBitmap? {
@@ -217,4 +248,8 @@ private object IconCache {
     fun put(key: Any, value: ImageBitmap) {
         cache.put(key, value)
     }
+    fun clear() = cache.evictAll()
 }
+
+/** Frees template icon bitmaps when the last car runtime stops. */
+internal fun clearTemplateIconCache() = IconCache.clear()
