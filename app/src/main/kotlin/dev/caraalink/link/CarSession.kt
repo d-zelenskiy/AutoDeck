@@ -181,21 +181,25 @@ class CarSession(
     // `active` is null between an old probe stopping and the new one starting on the thread
     // below, so two calls could race through; this flag closes that gap.
     @Volatile private var openingAa = false
+    @Volatile private var aaOpenGeneration = 0
     @Volatile private var aaServerRestarts = 0
 
-    private fun openAndroidAuto() {
+    private fun openAndroidAuto(fallbackToCarApps: Boolean = false) {
         if (released) return
         if (dev.caraalink.aa.AaSessionProbe.active != null) {
             // Already running (maybe unseen behind car apps or the phone screen): just bring it up.
             showAaSurface(evenIfAway = true)
             return
         }
+        val openGen: Int
         synchronized(this) {
             if (openingAa) {
                 logger.log("openAndroidAuto: already opening -- ignoring concurrent call")
                 return
             }
             openingAa = true
+            aaOpenGeneration++
+            openGen = aaOpenGeneration
         }
         display.showStatus(CarScreen.STARTING)
         logger.log("openAndroidAuto: checking 127.0.0.1:5277 before starting")
@@ -212,6 +216,17 @@ class CarSession(
                     }
                 }
                 if (!AndroidAutoServer.isRunning()) {
+                    if (fallbackToCarApps) {
+                        logger.log("openAndroidAuto: server unavailable -- falling back to standalone Car Apps")
+                        openingAa = false
+                        main.post {
+                            if (released || openGen != aaOpenGeneration) return@post
+                            if (display.mode == CarDisplay.Mode.STATUS && display.screen == CarScreen.STARTING) {
+                                startCarApps()
+                            }
+                        }
+                        return@Thread
+                    }
                     logger.log("openAndroidAuto: server not listening -- waiting for the driver to start it")
                     openingAa = false
                     main.post {
@@ -352,6 +367,7 @@ class CarSession(
     private fun startServerPoll(intervalMs: Long) {
         if (released || pollThread?.isAlive == true) return
         pollThread = Thread({
+            var lastLaunchTryAt = android.os.SystemClock.elapsedRealtime()
             try {
                 while (true) {
                     Thread.sleep(intervalMs)
@@ -365,6 +381,21 @@ class CarSession(
                             ) openAndroidAuto()
                         }
                         return@Thread
+                    }
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (screen == CarScreen.WAITING && now - lastLaunchTryAt >= SERVER_LAUNCH_RETRY_MS &&
+                        AndroidAutoServer.canLaunchApp(context)
+                    ) {
+                        lastLaunchTryAt = now
+                        logger.log("AA-server-poll: server still down -- retrying Android Auto launch")
+                        if (AndroidAutoServer.launchAppAndWait(context, { logger.log("AA launch: $it") })) {
+                            main.post {
+                                if (!released && display.mode == CarDisplay.Mode.STATUS &&
+                                    AndroidAutoServer.shouldAutoOpen(display.screen, true)
+                                ) openAndroidAuto()
+                            }
+                            return@Thread
+                        }
                     }
                 }
             } catch (_: InterruptedException) {
@@ -640,7 +671,7 @@ class CarSession(
                 startCarApps()
             } else {
                 logger.log("AutoDeck: starting Android Auto emulation")
-                openAndroidAuto()
+                openAndroidAuto(fallbackToCarApps = true)
             }
         }
     }
@@ -1036,6 +1067,7 @@ class CarSession(
         private const val AA_WATCHDOG_STARTUP_MS = 60_000L
         private const val AA_WATCHDOG_STALL_MAX_MS = 60_000L
         private const val SERVER_POLL_MS = 2_000L
+        private const val SERVER_LAUNCH_RETRY_MS = 20_000L
         private const val NOT_RESPONDING_RETRY_MS = 5_000L
         private const val MAX_AA_SERVER_RESTARTS = 1
 

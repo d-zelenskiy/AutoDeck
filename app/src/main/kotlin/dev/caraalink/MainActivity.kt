@@ -215,10 +215,9 @@ class MainActivity : ComponentActivity() {
     /** On a cold app launch, refresh a stopped or previously-wedged AA head-unit server via Wi‑Fi ADB. */
     private fun checkAaServerOnLaunch() {
         if (AppSettings.standaloneCarApps(this)) return
-        if (UsbAccessoryConnection.isHeadUnitAttached(this)) return
         if (dev.caraalink.connection.ConnectionStateHolder.snapshot.phase.isCarConnected()) return
         val server = dev.caraalink.aa.AndroidAutoServer
-        if (!server.canAutoRestart(this)) return
+        if (!server.canAutoRestart(this) && !server.canLaunchApp(this)) return
         val app = applicationContext
         val running = server.isRunning()
         val suspect = server.isServerSuspect(app)
@@ -226,8 +225,11 @@ class MainActivity : ComponentActivity() {
         Thread({
             val logger = dev.caraalink.diagnostics.DiagnosticLogger(app, "aa-startup")
             logger.log("app launch: checking AA server (running=$running, suspect=$suspect)")
-            val ok = server.restartBlocking(app) { logger.log("AA restart: $it") }
-            dev.caraalink.desktop.DirectAdb.runShellCommand(app, "input keyevent 4", { logger.log("return to app: $it") })
+            val uiShown = java.util.concurrent.atomic.AtomicBoolean(false)
+            val ok = server.restartBlocking(app, onUiShown = { uiShown.set(true) }) { logger.log("AA restart: $it") }
+            if (ok && uiShown.get() && dev.caraalink.desktop.DirectAdb.canRunShell(app)) {
+                dev.caraalink.desktop.DirectAdb.runShellCommand(app, "input keyevent 4", { logger.log("return to app: $it") })
+            }
             logger.log("app launch: AA server ${if (ok) "restarted" else "restart failed"}")
         }, "AA-startup-check").start()
     }

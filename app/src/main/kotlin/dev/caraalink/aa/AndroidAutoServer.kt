@@ -3,7 +3,9 @@ package dev.caraalink.aa
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.ActivityManager
 import android.content.Context
+import android.os.Process
 import android.content.Intent
 import android.net.Uri
 import android.os.Handler
@@ -74,15 +76,15 @@ object AndroidAutoServer {
     /** True when the Wi-Fi ADB shell helper can restart Android Auto without showing the settings menu. */
     fun canAutoRestart(context: Context): Boolean = DirectAdb.canRunShell(context)
 
+    /** True when Android Auto has a launcher activity we can start directly. */
+    fun canLaunchApp(context: Context): Boolean =
+        context.packageManager.getLaunchIntentForPackage(ANDROID_AUTO_PACKAGE) != null
+
     /**
-     * Home / setup button: try restarting the server through the phone's own wireless-debugging
-     * shell; if that is unavailable (not paired, debugging off, phone locked), open AA settings.
+     * Home / setup button: try bringing the server up automatically (direct app launch, then
+     * Wi-Fi ADB shell when available); if that fails, open AA settings for a manual tap.
      */
     fun startServerOrOpenSettings(context: Context) {
-        if (!canAutoRestart(context)) {
-            openSettings(context)
-            return
-        }
         Toast.makeText(context, R.string.aa_restarting, Toast.LENGTH_SHORT).show()
         val app = context.applicationContext
         Thread({
@@ -93,21 +95,106 @@ object AndroidAutoServer {
     }
 
     /**
+     * Starts Android Auto's own app so its developer head-unit server comes up. Tries the
+     * Wi-Fi ADB shell when available; otherwise starts the activity directly from the app
+     * process (works while AutoDeck is in the foreground, e.g. on USB attach).
+     */
+    fun launchAppAndWait(
+        context: Context,
+        log: (String) -> Unit = {},
+        timeoutMs: Long = 6_000,
+        onUiShown: () -> Unit = {},
+    ): Boolean {
+        if (isRunning()) return true
+        val launched = if (DirectAdb.canRunShell(context)) {
+            val r = DirectAdb.runShellCommand(
+                context,
+                "monkey -p $ANDROID_AUTO_PACKAGE -c android.intent.category.LAUNCHER 1",
+                log,
+                socketTimeoutMs = 8_000,
+            )
+            val ok = r != null && r.exitCode == 0
+            if (ok) onUiShown()
+            ok
+        } else {
+            launchAppDirectly(context, log)
+        }
+        if (!launched) return false
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (isRunning()) {
+                log("head unit server is up after launching Android Auto")
+                clearServerSuspect(context)
+                return true
+            }
+            Thread.sleep(200)
+        }
+        log("Android Auto launched but port $PORT is still not listening")
+        return false
+    }
+
+    private fun appInForeground(context: Context): Boolean {
+        val am = context.getSystemService(ActivityManager::class.java) ?: return false
+        val mine = am.runningAppProcesses?.firstOrNull { it.pid == Process.myPid() } ?: return false
+        return mine.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+    }
+
+    private fun launchAppDirectly(context: Context, log: (String) -> Unit): Boolean {
+        if (!appInForeground(context)) {
+            log("direct AA launch skipped: AutoDeck is not in the foreground (Android blocks background activity starts)")
+            return false
+        }
+        val intent = (context.packageManager.getLaunchIntentForPackage(ANDROID_AUTO_PACKAGE) ?: run {
+            log("Android Auto launch intent not found")
+            return false
+        }).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val ok = runCatching { context.startActivity(intent) }.isSuccess
+        log("direct AA launch: ${if (ok) "started" else "failed"}")
+        return ok
+    }
+
+    /**
      * Force-stops the current Android Auto process and starts its developer head-unit server again
      * by tapping the same ⋮ → Start head unit server menu item in AA settings. Requires the
      * AutoDeck Wi-Fi ADB shell (the phone's own wireless debugging) and an unlocked screen.
      * Blocking; call from a worker thread. Returns true once port 5277 is listening again.
      */
-    fun restartBlocking(context: Context, log: (String) -> Unit = {}): Boolean {
-        if (!DirectAdb.canRunShell(context)) {
-            log("shell unavailable (not paired or wireless debugging off)")
-            return false
-        }
+    fun restartBlocking(
+        context: Context,
+        onUiShown: () -> Unit = {},
+        log: (String) -> Unit = {},
+    ): Boolean {
         if (!restarting.compareAndSet(false, true)) {
-            log("restart already in progress")
-            return false
+            log("restart already in progress -- waiting for it")
+            val deadline = SystemClock.elapsedRealtime() + 10_000
+            while (restarting.get() && SystemClock.elapsedRealtime() < deadline) Thread.sleep(150)
+            val ok = isRunning()
+            log("other restart finished; server up=$ok")
+            return ok
         }
         try {
+            val shell = DirectAdb.canRunShell(context)
+            if (!shell) {
+                log("shell unavailable (paired=${DirectAdb.paired(context)}, wirelessDebugging=${DirectAdb.wirelessDebuggingEnabled(context)})")
+            }
+            if (isRunning()) {
+                // Listening but possibly wedged: only the force-stop/settings path can restart it.
+                log("server is listening but needs a restart")
+                if (!shell) {
+                    log("cannot force-restart a running AA server without ADB shell")
+                    return false
+                }
+            } else {
+                // Fast path: simply launching Android Auto usually brings its head-unit server up;
+                // only fall back to the settings-menu automation when that did not work.
+                log("trying direct Android Auto launch (shell=$shell)")
+                if (launchAppAndWait(context, log, timeoutMs = 6_000, onUiShown = onUiShown)) return true
+                if (!shell) {
+                    log("Android Auto server did not come up without ADB shell")
+                    return false
+                }
+            }
+            onUiShown()
             val first = dumpAfter(context, log,
                 "input keyevent 224; wm dismiss-keyguard; " +
                     "am force-stop $ANDROID_AUTO_PACKAGE; sleep 0.6; " +

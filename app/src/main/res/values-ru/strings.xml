@@ -395,7 +395,7 @@
     <string name="carapps_start">Car Apps (автономно)</string>
     <string name="carapps_active_body">На экране авто открыт режим Car Apps. Android Auto не запущен.</string>
     <string name="settings_standalone_carapps">Автономные Car Apps на экране авто</string>
-    <string name="settings_standalone_carapps_summary">Запускать Car Apps вместо эмуляции Android Auto (альфа)</string>
+    <string name="settings_standalone_carapps_summary">Запускать автономные Car Apps вместо эмуляции Android Auto</string>
     <string name="fgs_carapps">На экране авто открыт Car Apps</string>
     <string name="dev_car_apps_preview">Предпросмотр Car Apps (без Android Auto)</string>
     <string name="carapps_nav_back">Назад</string>

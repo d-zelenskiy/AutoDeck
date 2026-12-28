@@ -398,7 +398,7 @@
     <string name="carapps_start">Car Apps (standalone)</string>
     <string name="carapps_active_body">Car Apps is showing on the car screen. Android Auto is not running.</string>
     <string name="settings_standalone_carapps">Standalone Car Apps on the car</string>
-    <string name="settings_standalone_carapps_summary">Start with Car Apps instead of emulating Android Auto (alpha)</string>
+    <string name="settings_standalone_carapps_summary">Start with standalone Car Apps instead of emulating Android Auto</string>
     <string name="fgs_carapps">Car Apps is on the car screen</string>
     <string name="dev_car_apps_preview">Car Apps Preview (no Android Auto)</string>
     <string name="carapps_nav_back">Back</string>

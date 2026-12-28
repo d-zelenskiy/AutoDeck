@@ -352,7 +352,7 @@
     <string name="carapps_start">Car Apps (مستقل)</string>
     <string name="carapps_active_body">وضع Car Apps معروض على شاشة السيارة. Android Auto غير مشغّل.</string>
     <string name="settings_standalone_carapps">تطبيقات السيارة المستقلة على شاشة السيارة</string>
-    <string name="settings_standalone_carapps_summary">ابدأ بـ Car Apps بدل محاكاة Android Auto (ألفا)</string>
+    <string name="settings_standalone_carapps_summary">ابدأ بـ Car Apps المستقلة بدل محاكاة Android Auto</string>
     <string name="fgs_carapps">Car Apps معروض على شاشة السيارة</string>
     <string name="dev_car_apps_preview">معاينة Car Apps (بدون Android Auto)</string>
     <string name="carapps_nav_back">رجوع</string>
