@@ -4,13 +4,16 @@
 
 **AutoDeck** — Android-приложение для телефона, которое выводит на штатный дисплей автомобиля (CarbitLink / EasyConnection / QDLink) рабочий стол с любыми приложениями телефона, одновременно эмулируя сессию Android Auto в фоне.
 
+> [!TIP]
+> Пробуете новые функции? Скачать [альфа-сборки](https://github.com/d-zelenskiy/AutoDeck/releases?q=alpha) (нестабильно).
+
 > [!IMPORTANT]
 > Сейчас поддерживается **только подключение по USB-кабелю**. Беспроводное подключение отключено в интерфейсе: код остался в проекте, но не используется и не поддерживается.
 
 ## Загрузки
 
-- **Стабильные релизы:** [github.com/d-zelenskiy/AutoDeck/releases](https://github.com/d-zelenskiy/AutoDeck/releases)
-- **Альфа-сборки (предварительные релизы):** [github.com/d-zelenskiy/AutoDeck/releases](https://github.com/d-zelenskiy/AutoDeck/releases) — публикуются как предварительные релизы GitHub с тегами `vX.Y.Z-alpha.N`. Исходный код альфы — в ветке [`alpha`](https://github.com/d-zelenskiy/AutoDeck/tree/alpha).
+- **Стабильные релизы:** [Стабильные релизы](https://github.com/d-zelenskiy/AutoDeck/releases)
+- **Альфа-сборки (предварительные релизы):** [Альфа-сборки (предварительные релизы)](https://github.com/d-zelenskiy/AutoDeck/releases?q=alpha) — публикуются как предварительные релизы GitHub с тегами `vX.Y.Z-alpha.N`. Исходный код альфы — в [ветке alpha](https://github.com/d-zelenskiy/AutoDeck/tree/alpha).
 
 > [!WARNING]
 > Альфа-сборки нестабильны и находятся в работе: возможны ошибки, незавершённые функции и изменения поведения без предупреждения. Для повседневного использования берите стабильный релиз.
