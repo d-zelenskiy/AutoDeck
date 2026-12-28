@@ -703,7 +703,7 @@
     <string name="setup_switch_dark_bar">Dark bar</string>
     <string name="setup_switch_auto_speaker">Speaker on calls</string>
     <string name="setup_switch_passenger">Passenger mode</string>
-    <string name="setup_switch_message_notifications">Message notifications</string>
+    <string name="setup_switch_message_notifications">Message banners</string>
     <string name="setup_switch_audio_next_connection">Phone audio in car</string>
     <string name="setup_nothing_to_open">This phone has no app that can open this</string>
     <string name="setup_wallpaper_failed">Couldn\'t use this photo as the wallpaper</string>
@@ -744,8 +744,8 @@
     <string name="msg_toggle_banners_subtitle">A banner on the car screen for each new message</string>
     <string name="msg_toggle_group_title">Group messages</string>
     <string name="msg_toggle_group_subtitle">Also show messages from group conversations</string>
-    <string name="msg_toggle_read_aloud_title">Read messages aloud</string>
-    <string name="msg_toggle_read_aloud_subtitle">Read each new message aloud as it arrives</string>
+    <string name="msg_toggle_read_aloud_title">Auto-read notifications</string>
+    <string name="msg_toggle_read_aloud_subtitle">Read incoming messages from apps aloud as they arrive</string>
     <string name="msg_hint_apps">Messaging apps (WhatsApp, Signal, SMS…) also have their own page in the car\'s app list.</string>
     <string name="msg_section_while_driving">While driving</string>
     <string name="msg_toggle_dnd_title">Do Not Disturb</string>
@@ -1134,6 +1134,7 @@
     <string name="setup_switch_audio_next_connection_sub">Applies on the next connection</string>
     <string name="setup_about_short">AutoDeck %1$s · open source, GPL-3.0</string>
     <string name="tts_card_voice_title">Assistant voice</string>
+    <string name="tts_voice_notifications_hint">This voice is used for assistant replies and for reading notifications aloud (the switch is in the Sound card above).</string>
     <string name="tts_engine_system">System voice</string>
     <string name="tts_engine_neural">Neural voices (offline, Piper)</string>
     <string name="tts_speech_params">Speech parameters</string>

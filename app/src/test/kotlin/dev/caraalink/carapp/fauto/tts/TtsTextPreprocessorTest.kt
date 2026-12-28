@@ -27,38 +27,119 @@ class TtsTextPreprocessorTest {
     @Test
     fun russianAttachmentsBecomeNaturalPhrases() {
         val photo = TtsTextPreprocessor.preprocess("Фотография", "Мама", "Telegram", 1, ruLocale)
-        assertEquals("Мама отправила фото", photo.body)
+        assertEquals("Отправлено фото", photo.body)
 
         val voice = TtsTextPreprocessor.preprocess("Голосовое сообщение", "Папа", "Telegram", 1, ruLocale)
-        assertEquals("Папа отправил голосовое сообщение", voice.body)
+        assertEquals("Отправлено голосовое сообщение", voice.body)
 
         val sticker = TtsTextPreprocessor.preprocess("Стикер", "Аня", "Telegram", 1, ruLocale)
-        assertEquals("Аня отправила стикер", sticker.body)
+        assertEquals("Отправлено стикер", sticker.body)
 
         val video = TtsTextPreprocessor.preprocess("Видео", "Мама", "Telegram", 1, ruLocale)
-        assertEquals("Мама отправила видео", video.body)
+        assertEquals("Отправлено видео", video.body)
 
         val document = TtsTextPreprocessor.preprocess("Документ", "Мама", "Telegram", 1, ruLocale)
-        assertEquals("Мама отправила документ", document.body)
+        assertEquals("Отправлено документ", document.body)
     }
 
     @Test
     fun englishAttachmentsBecomeNaturalPhrases() {
         val photo = TtsTextPreprocessor.preprocess("Photo", "Mom", "WhatsApp", 1, enLocale)
         assertEquals("en-US", photo.language)
-        assertEquals("Mom sent a photo", photo.body)
+        assertEquals("Sent a photo", photo.body)
 
         val voice = TtsTextPreprocessor.preprocess("Voice message", "Mom", "WhatsApp", 1, enLocale)
-        assertEquals("Mom sent a voice message", voice.body)
+        assertEquals("Sent a voice message", voice.body)
 
         val sticker = TtsTextPreprocessor.preprocess("Sticker", "Mom", "WhatsApp", 1, enLocale)
-        assertEquals("Mom sent a sticker", sticker.body)
+        assertEquals("Sent a sticker", sticker.body)
     }
 
     @Test
     fun bracketedAttachmentIsReplacedInsideMessage() {
         val msg = TtsTextPreprocessor.preprocess("Смотри [Фото]", "Мама", "Telegram", 1, ruLocale)
-        assertEquals("Смотри. Мама отправила фото", msg.body)
+        assertEquals("Смотри. Отправлено фото", msg.body)
+    }
+
+    @Test
+    fun duplicatedLeadingSenderIsRemovedFromBody() {
+        val colon = TtsTextPreprocessor.preprocess(
+            "Мама: приложуха чсов обновилась, могу скинуть тебе код смс?",
+            "Мама",
+            "VK",
+            1,
+            ruLocale,
+        )
+        assertEquals("приложуха чсов обновилась, могу скинуть тебе код смс?", colon.body)
+        assertFalse(colon.body.contains("Мама"))
+        assertTrue(colon.intro.contains("Мама"))
+        assertEquals(1, Regex("Мама").findAll(colon.spoken()).count())
+
+        // A bare space is not a duplicate marker: ordinary text starting with the sender's name stays.
+        val space = TtsTextPreprocessor.preprocess("Мама приложуха чсов обновилась", "Мама", "VK", 1, ruLocale)
+        assertEquals("Мама приложуха чсов обновилась", space.body)
+
+        val period = TtsTextPreprocessor.preprocess("Мама. привет", "Мама", "VK", 1, ruLocale)
+        assertEquals("привет", period.body)
+        assertEquals(1, Regex("Мама").findAll(period.spoken()).count())
+
+        val comma = TtsTextPreprocessor.preprocess("Мама, привет", "Мама", "VK", 1, ruLocale)
+        assertEquals("привет", comma.body)
+
+        val dash = TtsTextPreprocessor.preprocess("Мама - привет", "Мама", "VK", 1, ruLocale)
+        assertEquals("привет", dash.body)
+
+        val leadingDash = TtsTextPreprocessor.preprocess("— Мама: привет", "Мама", "VK", 1, ruLocale)
+        assertEquals("привет", leadingDash.body)
+
+        val leadingBullet = TtsTextPreprocessor.preprocess("• Мама: привет", "Мама", "VK", 1, ruLocale)
+        assertEquals("привет", leadingBullet.body)
+
+        val nbsp = TtsTextPreprocessor.preprocess("Мама\u00A0: привет", "Мама", "VK", 1, ruLocale)
+        assertEquals("привет", nbsp.body)
+
+        val repeated = TtsTextPreprocessor.preprocess("Мама. Мама: привет", "Мама", "VK", 1, ruLocale)
+        assertEquals("привет", repeated.body)
+        assertFalse(repeated.body.contains("Мама"))
+        assertEquals(1, Regex("Мама").findAll(repeated.spoken()).count())
+    }
+
+    @Test
+    fun nonDuplicateMessageIsLeftUnchanged() {
+        val msg = TtsTextPreprocessor.preprocess("Привет, как дела?", "Мама", "VK", 1, ruLocale)
+        assertEquals("Привет, как дела?", msg.body)
+        assertFalse(msg.body.contains("Мама"))
+
+        val middle = TtsTextPreprocessor.preprocess("Скажи Мама привет", "Мама", "VK", 1, ruLocale)
+        assertEquals("Скажи Мама привет", middle.body)
+
+        val will = TtsTextPreprocessor.preprocess("Will you be there?", "Will", "Telegram", 1, enLocale)
+        assertEquals("en-US", will.language)
+        assertEquals("Will you be there?", will.body)
+    }
+
+    @Test
+    fun duplicatedLeadingAppLabelWithPunctuationIsRemoved() {
+        val colon = TtsTextPreprocessor.preprocess("VK: Привет", "Мама", "VK", 1, ruLocale)
+        assertEquals("Привет", colon.body)
+        assertFalse(colon.body.contains("VK"))
+        assertEquals(1, Regex("VK").findAll(colon.spoken()).count())
+
+        val comma = TtsTextPreprocessor.preprocess("VK, Привет", "Мама", "VK", 1, ruLocale)
+        assertEquals("Привет", comma.body)
+
+        // Without a colon/comma the app label is not a duplicate prefix.
+        val noPunct = TtsTextPreprocessor.preprocess("VK Привет", "Мама", "VK", 1, ruLocale)
+        assertEquals("VK Привет", noPunct.body)
+    }
+
+    @Test
+    fun attachmentWithSenderPrefixStillWorks() {
+        val bracket = TtsTextPreprocessor.preprocess("Мама: [Фото]", "Мама", "VK", 1, ruLocale)
+        assertEquals("Отправлено фото", bracket.body)
+
+        val plain = TtsTextPreprocessor.preprocess("Мама: Фотография", "Мама", "VK", 1, ruLocale)
+        assertEquals("Отправлено фото", plain.body)
     }
 
     @Test

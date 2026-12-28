@@ -360,6 +360,7 @@ internal fun TtsSoundSettingsSection(settings: Settings) {
     // ---------------------------------------------------------------- cards
 
     CarSettingCard(title = stringResource(R.string.tts_card_voice_title)) {
+        SupportingText(stringResource(R.string.tts_voice_notifications_hint), chrome)
         FlowRow(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),

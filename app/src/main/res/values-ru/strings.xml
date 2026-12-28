@@ -700,7 +700,7 @@
     <string name="setup_switch_dark_bar">Тёмная панель</string>
     <string name="setup_switch_auto_speaker">Динамик при звонках</string>
     <string name="setup_switch_passenger">Режим пассажира</string>
-    <string name="setup_switch_message_notifications">Уведомления о сообщениях</string>
+    <string name="setup_switch_message_notifications">Баннеры сообщений</string>
     <string name="setup_switch_audio_next_connection">Звук телефона в авто</string>
     <string name="setup_nothing_to_open">На этом телефоне нет приложения, которое может это открыть</string>
     <string name="setup_wallpaper_failed">Не удалось использовать это фото в качестве обоев</string>
@@ -741,8 +741,8 @@
     <string name="msg_toggle_banners_subtitle">Баннер на экране автомобиля для каждого нового сообщения</string>
     <string name="msg_toggle_group_title">Групповые сообщения</string>
     <string name="msg_toggle_group_subtitle">Также показывать сообщения из групповых бесед</string>
-    <string name="msg_toggle_read_aloud_title">Читать сообщения вслух</string>
-    <string name="msg_toggle_read_aloud_subtitle">Читать каждое новое сообщение вслух по мере поступления</string>
+    <string name="msg_toggle_read_aloud_title">Автоозвучивание уведомлений</string>
+    <string name="msg_toggle_read_aloud_subtitle">Читать входящие сообщения из приложений вслух по мере поступления</string>
     <string name="msg_hint_apps">Приложения для обмена сообщениями (WhatsApp, Signal, SMS…) также имеют собственную страницу в списке приложений автомобиля.</string>
     <string name="msg_section_while_driving">Во время движения</string>
     <string name="msg_toggle_dnd_title">Не беспокоить</string>
@@ -1131,6 +1131,7 @@
     <string name="setup_switch_audio_next_connection_sub">Применится при следующем подключении</string>
     <string name="setup_about_short">AutoDeck %1$s · открытый исходный код, GPL-3.0</string>
     <string name="tts_card_voice_title">Голос ассистента</string>
+    <string name="tts_voice_notifications_hint">Этот голос используется для ответов ассистента и для чтения уведомлений вслух (переключатель — в карточке «Звук» выше).</string>
     <string name="tts_engine_system">Системный голос</string>
     <string name="tts_engine_neural">Нейро-голоса (офлайн, Piper)</string>
     <string name="tts_speech_params">Параметры речи</string>

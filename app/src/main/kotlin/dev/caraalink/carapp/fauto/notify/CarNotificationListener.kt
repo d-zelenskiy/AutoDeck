@@ -52,9 +52,8 @@ class Conversation(
 
     val canReply: Boolean get() = reply?.remoteInputs?.isNotEmpty() == true
 
-    /** What is read aloud: the latest messages, each with its sender. */
+    /** What is read aloud: the latest messages, each with its sender when it differs from the title. */
     fun spoken(): String = messages.takeLast(5).joinToString(". ") { if (it.sender.isNotEmpty() && it.sender != title) "${it.sender}: ${it.text}" else it.text }
-        .let { "$title. $it" }
 }
 
 /**

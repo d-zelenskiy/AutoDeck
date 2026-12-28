@@ -14,11 +14,11 @@ object TtsTextPreprocessor {
     const val EN = "en-US"
 
     private val URL_REGEX = Regex("""(?i)\b(?:https?://|www\.)[^\s<>"']+""")
-    private val WHITESPACE = Regex("""\s+""")
-    private val SPACE_BEFORE_PUNCT = Regex("""\s+([.,!?;:])""")
+    private val WHITESPACE = Regex("""[\s\u00A0\u202F]+""")
+    private val SPACE_BEFORE_PUNCT = Regex("""[\s\u00A0\u202F]+([.,!?;:])""")
     private val REPEATED_PUNCT = Regex("""([!?])[!?]+""")
     private val REPEATED_DOTS = Regex("""\.{3,}""")
-    private val LEADING_JUNK = Regex("""^[\s.,!?;:\-—]+""")
+    private val LEADING_JUNK = Regex("""^[\s\u00A0\u202F.,!?;:\-—–•·]+""")
 
     private val CYRILLIC = Regex("""[\u0400-\u04FF]""")
     private val LATIN = Regex("""[A-Za-z]""")
@@ -98,13 +98,6 @@ object TtsTextPreprocessor {
         "ok" to "okay",
     )
 
-    private val MALE_SENDER_EXCEPTIONS = setOf(
-        "папа", "деда", "дедушка", "дядя", "мужчина", "юноша",
-        "никита", "илья", "кузьма", "данила", "фома", "лука", "гаврила",
-        "миша", "саша", "паша", "дима", "ваня", "петя", "коля", "витя", "женя",
-        "серёжа", "сережа", "лёша", "леша", "алеша", "андрюша", "гоша",
-    )
-
     // ------------------------------------------------------------------ language
 
     /**
@@ -159,17 +152,21 @@ object TtsTextPreprocessor {
         val cleanSender = sender.trim()
         val language = detectLanguage(raw, cleanSender, locale)
         val ru = language.lowercase(Locale.ROOT).startsWith("ru")
-        val body = buildBody(raw, cleanSender, ru)
+        val body = buildBody(raw, cleanSender, appLabel.trim(), ru)
         val intro = buildIntro(cleanSender, appLabel.trim(), count, language, ru, raw)
         return SpokenMessage(intro, body, language)
     }
 
-    private fun buildBody(raw: String, sender: String, ru: Boolean): String {
-        var text = raw.replace('\n', ' ').replace('\t', ' ').trim()
+    private fun buildBody(raw: String, sender: String, appLabel: String, ru: Boolean): String {
+        var text = raw.replace('\n', ' ').replace('\t', ' ').trimSpoken()
+        // Strip leading punctuation/dashes/bullets before duplicate detection so "— Мама: ..."
+        // and "• Мама: ..." still dedupe.
+        text = LEADING_JUNK.replace(text, "")
+        text = stripLeadingDuplicates(text, sender, appLabel)
         val caption = detectAttachment(text)
         if (caption != null) {
             val (kind, remainder) = caption
-            val phrase = attachmentPhrase(kind, sender, ru)
+            val phrase = attachmentPhrase(kind, ru)
             if (remainder.isBlank()) return phrase
             val rest = cleanupText(remainder, ru)
             return if (rest.isBlank()) phrase else "$rest. $phrase"
@@ -193,10 +190,56 @@ object TtsTextPreprocessor {
         return text
     }
 
+    private fun Char.isSpokenSpace(): Boolean = isWhitespace() || this == '\u00A0' || this == '\u202F'
+    private fun String.trimSpoken(): String = trim { it.isSpokenSpace() }
+
+    /**
+     * Removes duplicated leading sender (and app label before a colon/comma) that some apps
+     * include in the notification text in addition to the notification title.
+     * Only leading occurrences are removed; sender-like words in the middle are preserved.
+     */
+    private fun stripLeadingDuplicates(text: String, sender: String, appLabel: String): String {
+        var result = text
+        while (true) {
+            val next = stripLeadingSender(stripLeadingAppLabel(result, appLabel), sender)
+            if (next == result) return result
+            result = next
+        }
+    }
+
+    private fun stripLeadingSender(text: String, sender: String): String {
+        if (sender.isEmpty()) return text
+        // "Мама: ...", "Мама, ...", "Мама. ...", "Мама - ...", "Мама — ..." (explicit duplicate
+        // markers only: a bare space would strip ordinary text that starts with the sender's name).
+        val pattern = Regex(
+            "(?iu)^${Regex.escape(sender)}(?![\\p{L}\\p{M}\\p{N}])" +
+                "(?:[\\s\\u00A0\\u202F]*[:,.][\\s\\u00A0\\u202F]*|[\\s\\u00A0\\u202F]+[-—–][\\s\\u00A0\\u202F]+)",
+        )
+        var result = text.trimSpoken()
+        while (true) {
+            val match = pattern.find(result) ?: return result
+            result = result.substring(match.range.last + 1).trimSpoken()
+        }
+    }
+
+    private fun stripLeadingAppLabel(text: String, appLabel: String): String {
+        if (appLabel.isEmpty()) return text
+        // Only strip an app label immediately followed by a colon/comma so "VK VK ..." and
+        // ordinary text starting with the app name are left alone.
+        val pattern = Regex(
+            "(?iu)^${Regex.escape(appLabel)}(?![\\p{L}\\p{M}\\p{N}])[\\s\\u00A0\\u202F]*[:,][\\s\\u00A0\\u202F]*",
+        )
+        var result = text.trimSpoken()
+        while (true) {
+            val match = pattern.find(result) ?: return result
+            result = result.substring(match.range.last + 1).trimSpoken()
+        }
+    }
+
     /** Returns the attachment kind plus any text that was not part of the caption. */
     private fun detectAttachment(text: String): Pair<AttachmentKind, String>? {
         val cleaned = text.lowercase(Locale.ROOT)
-            .filter { it.isLetterOrDigit() || it.isWhitespace() }
+            .filter { it.isLetterOrDigit() || it.isSpokenSpace() }
             .replace(WHITESPACE, " ")
             .trim()
         CAPTIONS[cleaned]?.let { return it to "" }
@@ -208,25 +251,8 @@ object TtsTextPreprocessor {
         return kind to remainder
     }
 
-    private fun attachmentPhrase(kind: AttachmentKind, sender: String, ru: Boolean): String {
-        val s = sender.trim()
-        return if (ru) {
-            val noun = kind.ru
-            if (s.isEmpty()) "Отправлено $noun"
-            else "$s ${ruSendVerb(s)} $noun"
-        } else {
-            val noun = kind.en
-            if (s.isEmpty()) "Sent $noun"
-            else "$s sent $noun"
-        }
-    }
-
-    private fun ruSendVerb(sender: String): String {
-        val lower = sender.lowercase(Locale.ROOT)
-        if (lower in MALE_SENDER_EXCEPTIONS) return "отправил"
-        val last = lower.lastOrNull() ?: return "отправил"
-        return if (last == 'а' || last == 'я') "отправила" else "отправил"
-    }
+    private fun attachmentPhrase(kind: AttachmentKind, ru: Boolean): String =
+        if (ru) "Отправлено ${kind.ru}" else "Sent ${kind.en}"
 
     private fun expandAbbreviations(text: String, ru: Boolean): String {
         var result = text
@@ -241,7 +267,7 @@ object TtsTextPreprocessor {
     }
 
     private fun cleanupText(text: String, ru: Boolean): String {
-        var result = text.filter { it.isLetterOrDigit() || it.isWhitespace() || it in ALLOWED_PUNCT }
+        var result = text.filter { it.isLetterOrDigit() || it.isSpokenSpace() || it in ALLOWED_PUNCT }
         result = REPEATED_DOTS.replace(result, "...")
         result = REPEATED_PUNCT.replace(result) { it.groupValues[1] }
         result = SPACE_BEFORE_PUNCT.replace(result, "\$1")

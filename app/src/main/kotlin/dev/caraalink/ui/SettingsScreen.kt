@@ -87,6 +87,7 @@ fun SettingsScreen(onBack: () -> Unit, onHelp: () -> Unit, onAbout: () -> Unit, 
                         ThemeRow()
                         TouchControlRow()
                         AssistantRow()
+                        ReadAloudRow()
                     }
                 }
                 item {
@@ -449,7 +450,7 @@ private fun AssistantRow() {
         icon = painterResource(R.drawable.ic_arctic_voice_access),
         title = stringResource(R.string.assistant_settings_title),
         supporting = supporting,
-        showDivider = false,
+        showDivider = true,
         onClick = { show = true },
     )
     if (show) {
@@ -482,6 +483,50 @@ private fun AssistantRow() {
             onDismiss = { show = false },
         )
     }
+}
+
+/** Reads incoming app messages aloud as they arrive (same switch as the car Sound card). */
+@Composable
+private fun ReadAloudRow() {
+    val context = LocalContext.current
+    val settings = remember(context) { dev.caraalink.carapp.fauto.Settings(context) }
+    var enabled by remember { mutableStateOf(settings.readMessagesAloud) }
+    var notificationAccess by remember { mutableStateOf(AppPermissions.notificationAccessGranted(context)) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    fun refresh() {
+        enabled = settings.readMessagesAloud
+        notificationAccess = AppPermissions.notificationAccessGranted(context)
+    }
+    // Re-read on return from Android's settings or the car Sound card.
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refresh()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    DashSettingRow(
+        icon = painterResource(R.drawable.ic_notifications),
+        title = stringResource(R.string.msg_toggle_read_aloud_title),
+        supporting = if (!notificationAccess) {
+            stringResource(R.string.msg_no_access)
+        } else {
+            stringResource(R.string.msg_toggle_read_aloud_subtitle)
+        },
+        chip = stringResource(if (enabled) R.string.settings_on else R.string.settings_off),
+        chipTone = when {
+            !notificationAccess -> DashChipTone.ATTENTION
+            enabled -> DashChipTone.OK
+            else -> DashChipTone.NEUTRAL
+        },
+        showDivider = false,
+        showChevron = false,
+        onClick = {
+            val next = !enabled
+            settings.readMessagesAloud = next
+            enabled = next
+        },
+    )
 }
 
 @Composable
