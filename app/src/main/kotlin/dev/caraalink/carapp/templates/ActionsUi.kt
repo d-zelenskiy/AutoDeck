@@ -140,6 +140,13 @@ internal fun ActionView(
     }
     val hasIcon = vec != null || icon != null
     val iconSize = if (titled) 30.dp else d.iconSize
+    // Keep titled header/strip pills from pushing the rest of the bar off-screen; long titles
+    // ellipsize inside the cap (CarTextView is maxLines=1, TextOverflow.Ellipsis).
+    val widthCap: Dp? = when (look) {
+        ActionLook.Header, ActionLook.Strip -> if (titled) 220.dp else null
+        ActionLook.MapStrip -> if (titled) 200.dp else null
+        else -> null
+    }
     ActionSurface(
         bg = bg,
         height = height,
@@ -147,7 +154,7 @@ internal fun ActionView(
         elevated = look == ActionLook.MapStrip || look == ActionLook.Fab,
         enabled = action.isEnabled,
         onClick = onClick,
-        modifier = modifier,
+        modifier = if (widthCap != null) modifier.widthIn(max = widthCap) else modifier,
         horizontalPadding = if (titled) (if (look == ActionLook.Button) 28.dp else 20.dp) else 0.dp,
     ) {
         if (vec != null) {

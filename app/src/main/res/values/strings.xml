@@ -411,6 +411,29 @@
     <string name="common_unsupported_screen">This screen isn\'t supported yet</string>
     <string name="kbd_letters_label">ABC</string>
     <string name="kbd_symbols_label">\?123</string>
+    <string name="kbd_symbols_compact">123</string>
+    <string name="kbd_lang_ru_label" translatable="false">РУ</string>
+    <string name="kbd_lang_en_label" translatable="false">EN</string>
+    <string name="kbd_layout_ru">Russian layout</string>
+    <string name="kbd_layout_en">English layout</string>
+    <string name="kbd_lang_switch">Keyboard layout %1$s, switch to %2$s</string>
+    <string name="kbd_letters_cyrillic">АБВ</string>
+    <string name="kbd_letters_latin">ABC</string>
+    <string name="kbd_voice_start">Voice input</string>
+    <string name="kbd_voice_listening">Speak…</string>
+    <string name="kbd_voice_ready">Done</string>
+    <string name="kbd_voice_cancel">Cancel</string>
+    <string name="kbd_voice_retry">Retry</string>
+    <string name="kbd_voice_close">Close</string>
+    <string name="kbd_voice_no_match">Couldn\'t recognize that. Try again</string>
+    <string name="kbd_voice_no_permission">No microphone access. Allow it in AutoDeck on the phone</string>
+    <string name="kbd_voice_network">Speech recognition needs a network connection</string>
+    <string name="kbd_voice_unavailable">Speech recognition is unavailable</string>
+    <string name="kbd_shift">Shift</string>
+    <string name="kbd_backspace">Backspace</string>
+    <string name="kbd_space">Space</string>
+    <string name="kbd_hide">Hide keyboard</string>
+    <string name="kbd_submit">Send</string>
     <string name="media_action_search">Search</string>
     <string name="media_playing_from">Playing from %1$s</string>
     <string name="msg_message_count_many">%1$d messages</string>
@@ -838,7 +861,7 @@
     <string name="dash_now_playing">Now playing</string>
     <string name="dash_nav">Navigation</string>
     <string name="dash_media">Media</string>
-    <string name="dash_menu_exit_to_car">Exit to car</string>
+    <string name="dash_menu_exit_to_car">Exit</string>
     <string name="offline_map_label">Offline Maps</string>
     <string name="offline_map_none">No offline map yet. Download a country map in Settings → Offline maps.</string>
     <string name="setup_page_offline_maps_title">Offline maps</string>
@@ -938,6 +961,12 @@
     <string name="phone_keypad_delete">Delete</string>
     <string name="phone_status_wifi">Wi-Fi</string>
     <string name="phone_status_charging">Charging</string>
+    <string name="phone_status_battery">Battery %1$d%%</string>
+    <string name="phone_status_battery_charging">Battery %1$d%%, charging</string>
+    <string name="phone_status_battery_low">Battery %1$d%%, low</string>
+    <string name="phone_status_battery_unknown">Battery level unknown</string>
+    <string name="phone_status_signal">Signal %1$d of 4</string>
+    <string name="phone_status_no_signal">No signal</string>
     <string name="phone_incoming_call">Incoming call</string>
     <string name="phone_call_fallback_name">Call</string>
     <string name="phone_action_decline">Decline</string>

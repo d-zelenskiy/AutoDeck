@@ -74,6 +74,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import dev.caraalink.R
+import dev.caraalink.carapp.fauto.ui.car.PhoneStatusCluster
+import dev.caraalink.carapp.fauto.ui.car.StatusColors
+import dev.caraalink.carapp.fauto.ui.car.StatusLayout
 import dev.caraalink.aa.AaMetadata
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -124,7 +127,8 @@ fun M3LauncherScreen(
 
     Box(Modifier.fillMaxSize().background(c.bg)) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val landscape = maxWidth > maxHeight && maxWidth >= 600.dp
+            val boxWidth = maxWidth
+            val landscape = boxWidth > maxHeight && boxWidth >= 600.dp
             if (landscape) {
                 val base = LocalDensity.current
                 val uiScale = minOf(1f, maxWidth.value / 1280f, maxHeight.value / 720f)
@@ -202,6 +206,11 @@ fun M3LauncherScreen(
                         Text("AUTODECK", color = c.primary, fontSize = 14.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
                         Spacer(Modifier.weight(1f))
                         Text(time, color = c.onSurface, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                        Spacer(Modifier.width(10.dp))
+                        PhoneStatusCluster(
+                            StatusColors(c.onSurface, c.onSurfaceVariant, c.error, c.surfaceLow),
+                            if (boxWidth >= 420.dp) StatusLayout.Bar else StatusLayout.BatteryOnly,
+                        )
                         Spacer(Modifier.width(10.dp))
                         Box(
                             Modifier.clip(RoundedCornerShape(999.dp)).background(c.primaryContainer)
@@ -339,6 +348,11 @@ private fun NavRail(
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(time, color = c.onSurface, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+            Spacer(Modifier.height(4.dp))
+            PhoneStatusCluster(
+                StatusColors(c.onSurface, c.onSurfaceVariant, c.error, c.surfaceLow),
+                StatusLayout.BatteryOnly,
+            )
             Spacer(Modifier.height(2.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(linkLabel, color = c.onSurfaceVariant, fontSize = 11.sp)

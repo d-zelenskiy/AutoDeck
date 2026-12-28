@@ -85,6 +85,7 @@ private class StradaColors(night: Boolean) {
     val line = if (night) Color(0x22FFFFFF) else Color(0x14000000)
     val text = if (night) Color(0xFFFFFFFF) else Color(0xFF14151A)
     val muted = if (night) Color(0xFF9A9BA1) else Color(0xFF6B6E78)
+    val bad = if (night) Color(0xFFFF6B5E) else Color(0xFFD5323F)
     val onAccent = Color.White
 }
 
@@ -166,6 +167,11 @@ private fun StradaTopBar(state: CarUiState, c: StradaColors) {
         Text(dateLine(), style = MaterialTheme.typography.titleMedium, color = c.muted, maxLines = 1)
         Spacer(Modifier.weight(1f))
         WeatherChip(state.weather)
+        Spacer(Modifier.width(14.dp))
+        PhoneStatusCluster(
+            StatusColors(c.text, c.muted, c.bad, c.bg),
+            StatusLayout.Bar,
+        )
         Spacer(Modifier.width(14.dp))
         Text(greeting(), style = MaterialTheme.typography.titleMedium, color = c.text, maxLines = 1)
     }

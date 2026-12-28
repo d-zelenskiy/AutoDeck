@@ -11,6 +11,7 @@ data class LauncherColors(
     val surfaceHigh: Color,
     val onSurface: Color,
     val onSurfaceVariant: Color,
+    val error: Color,
     val outlineVariant: Color,
     val primary: Color,
     val onPrimary: Color,
@@ -37,6 +38,7 @@ data class LauncherTheme(
                     outlineVariant = Color(0xFF414943), primary = Color(0xFF8BD6B3), onPrimary = Color(0xFF003824),
                     primaryContainer = Color(0xFF005236), onPrimaryContainer = Color(0xFFA7F3CE),
                     secondaryContainer = Color(0xFF354B40), onSecondaryContainer = Color(0xFFD0E8DA),
+                    error = Color(0xFFFFB4AB),
                 ),
                 light = LauncherColors(
                     bg = Color(0xFFF5FBF6), surfaceLow = Color(0xFFEFF5F0), surface = Color(0xFFE9EFEA),
@@ -44,6 +46,7 @@ data class LauncherTheme(
                     outlineVariant = Color(0xFFC1C9C1), primary = Color(0xFF1A6B4C), onPrimary = Color(0xFFFFFFFF),
                     primaryContainer = Color(0xFFA7F3CE), onPrimaryContainer = Color(0xFF002114),
                     secondaryContainer = Color(0xFFD0E8DA), onSecondaryContainer = Color(0xFF0B1F16),
+                    error = Color(0xFFBA1A1A),
                 ),
             ),
             LauncherTheme(
@@ -54,6 +57,7 @@ data class LauncherTheme(
                     outlineVariant = Color(0xFF42474E), primary = Color(0xFFA2C9FF), onPrimary = Color(0xFF00315C),
                     primaryContainer = Color(0xFF004882), onPrimaryContainer = Color(0xFFD3E4FF),
                     secondaryContainer = Color(0xFF38485C), onSecondaryContainer = Color(0xFFD5E4F8),
+                    error = Color(0xFFFFB4AB),
                 ),
                 light = LauncherColors(
                     bg = Color(0xFFF7F9FF), surfaceLow = Color(0xFFF1F3FA), surface = Color(0xFFEBEEF4),
@@ -61,6 +65,7 @@ data class LauncherTheme(
                     outlineVariant = Color(0xFFC2C6D0), primary = Color(0xFF1E60A6), onPrimary = Color(0xFFFFFFFF),
                     primaryContainer = Color(0xFFD3E4FF), onPrimaryContainer = Color(0xFF001C38),
                     secondaryContainer = Color(0xFFD5E4F8), onSecondaryContainer = Color(0xFF0D1D2E),
+                    error = Color(0xFFBA1A1A),
                 ),
             ),
             LauncherTheme(
@@ -71,6 +76,7 @@ data class LauncherTheme(
                     outlineVariant = Color(0xFF52443D), primary = Color(0xFFFFB598), onPrimary = Color(0xFF552008),
                     primaryContainer = Color(0xFF72361C), onPrimaryContainer = Color(0xFFFFDBCD),
                     secondaryContainer = Color(0xFF5C4034), onSecondaryContainer = Color(0xFFFFDBCD),
+                    error = Color(0xFFFFB4AB),
                 ),
                 light = LauncherColors(
                     bg = Color(0xFFFFF8F6), surfaceLow = Color(0xFFFCF1ED), surface = Color(0xFFF6EBE7),
@@ -78,6 +84,7 @@ data class LauncherTheme(
                     outlineVariant = Color(0xFFD7C2B9), primary = Color(0xFF8F4C31), onPrimary = Color(0xFFFFFFFF),
                     primaryContainer = Color(0xFFFFDBCD), onPrimaryContainer = Color(0xFF370E00),
                     secondaryContainer = Color(0xFFFFDBCD), onSecondaryContainer = Color(0xFF2C160C),
+                    error = Color(0xFFBA1A1A),
                 ),
             ),
             LauncherTheme(
@@ -88,6 +95,7 @@ data class LauncherTheme(
                     outlineVariant = Color(0xFF48454E), primary = Color(0xFFD2BCFF), onPrimary = Color(0xFF381E72),
                     primaryContainer = Color(0xFF4F378A), onPrimaryContainer = Color(0xFFEADDFF),
                     secondaryContainer = Color(0xFF4A4458), onSecondaryContainer = Color(0xFFE8DEF8),
+                    error = Color(0xFFFFB4AB),
                 ),
                 light = LauncherColors(
                     bg = Color(0xFFFEF7FF), surfaceLow = Color(0xFFF8F1FA), surface = Color(0xFFF2ECF4),
@@ -95,6 +103,7 @@ data class LauncherTheme(
                     outlineVariant = Color(0xFFCAC4CF), primary = Color(0xFF6750A4), onPrimary = Color(0xFFFFFFFF),
                     primaryContainer = Color(0xFFEADDFF), onPrimaryContainer = Color(0xFF22005D),
                     secondaryContainer = Color(0xFFE8DEF8), onSecondaryContainer = Color(0xFF1E192B),
+                    error = Color(0xFFBA1A1A),
                 ),
             ),
         )

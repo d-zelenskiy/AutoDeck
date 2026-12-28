@@ -66,6 +66,10 @@ object AppSettings {
     fun carKeyboard(context: Context): Boolean = prefs(context).getBoolean("car_keyboard", true)
     fun setCarKeyboard(context: Context, value: Boolean) = prefs(context).edit().putBoolean("car_keyboard", value).apply()
 
+    /** Last keyboard layout used on the car screen ("ru" or "en"); null until the user switches it. */
+    fun carKeyboardLang(context: Context): String? = prefs(context).getString("car_keyboard_lang", null)
+    fun setCarKeyboardLang(context: Context, value: String) = prefs(context).edit().putString("car_keyboard_lang", value).apply()
+
     /** Car apps were used at least once, so a phone restart is worth a Shizuku reminder. */
     fun usedCarApps(context: Context): Boolean = prefs(context).getBoolean("car_apps_used", false)
     fun setUsedCarApps(context: Context) = prefs(context).edit().putBoolean("car_apps_used", true).apply()

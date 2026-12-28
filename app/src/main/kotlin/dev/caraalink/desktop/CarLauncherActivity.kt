@@ -70,6 +70,7 @@ class CarLauncherActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        dev.caraalink.carapp.fauto.ui.car.PhoneStatusMonitor.start(this)
         dev.caraalink.ui.applyImmersiveFullscreen(window)
         setContent {
             var apps by remember { mutableStateOf<List<LauncherApp>?>(null) }
@@ -81,6 +82,11 @@ class CarLauncherActivity : ComponentActivity() {
                 onBack = { backToAndroidAuto() },
             )
         }
+    }
+
+    override fun onDestroy() {
+        dev.caraalink.carapp.fauto.ui.car.PhoneStatusMonitor.stop()
+        super.onDestroy()
     }
 
     private fun loadApps(onLoaded: (List<LauncherApp>) -> Unit) {

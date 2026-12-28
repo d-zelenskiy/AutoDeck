@@ -1,5 +1,7 @@
 package dev.caraalink.service
 
+import dev.caraalink.carapp.fauto.ui.car.PhoneStatusMonitor
+
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -204,6 +206,7 @@ class UsbLinkForegroundService : Service() {
             @Suppress("UnspecifiedRegisterReceiverFlag")
             registerReceiver(detachReceiver, filter)
         }
+        PhoneStatusMonitor.start(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -398,6 +401,7 @@ class UsbLinkForegroundService : Service() {
         detachStopRunnable?.let { handler.removeCallbacks(it) }
         detachStopRunnable = null
         runCatching { unregisterReceiver(detachReceiver) }
+        PhoneStatusMonitor.stop()
         sniffer?.stop()
         adbProbe?.stop()
         releaseWakeLock()

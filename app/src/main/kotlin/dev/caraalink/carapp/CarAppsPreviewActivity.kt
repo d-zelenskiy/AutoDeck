@@ -30,6 +30,7 @@ class CarAppsPreviewActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        dev.caraalink.carapp.fauto.ui.car.PhoneStatusMonitor.start(this)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         applyImmersiveFullscreen(window)
@@ -72,6 +73,7 @@ class CarAppsPreviewActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        dev.caraalink.carapp.fauto.ui.car.PhoneStatusMonitor.stop()
         runCatching { runtime.stop() }
         super.onDestroy()
     }

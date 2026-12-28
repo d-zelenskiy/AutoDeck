@@ -79,8 +79,70 @@ internal fun headerSpec(header: Header?, title: CarText? = null, headerAction: A
     HeaderSpec(
         title = header?.title ?: title,
         start = header?.startHeaderAction ?: headerAction,
-        end = header?.endHeaderActions.orEmpty() + strip?.actions.orEmpty(),
+        end = mergeHeaderActions(header?.endHeaderActions.orEmpty(), strip?.actions.orEmpty()),
     )
+
+/**
+ * Combines Header.endHeaderActions with the deprecated ActionStrip. Apps migrating to the newer
+ * Header model often keep populating actionStrip with the same actions for older hosts, so a
+ * strip action already present in the header is dropped (one rendered control, not two).
+ * Actions that are distinct — including same-looking actions within one source — are preserved.
+ */
+internal fun mergeHeaderActions(headerEnd: List<Action>, strip: List<Action>): List<Action> {
+    if (headerEnd.isEmpty()) return strip
+    if (strip.isEmpty()) return headerEnd
+    val out = ArrayList<Action>(headerEnd.size + strip.size)
+    out.addAll(headerEnd)
+    for (action in strip) {
+        if (headerEnd.none { sameHeaderAction(it, action) }) out.add(action)
+    }
+    return out
+}
+
+/** Safe identity for a header action: every observable property plus delegate kind must match. */
+internal fun sameHeaderAction(a: Action, b: Action): Boolean {
+    if (a === b) return true
+    if (a.type != b.type) return false
+    if (a.title != b.title) return false
+    if (a.isEnabled != b.isEnabled) return false
+    if (!sameHeaderIcon(a.icon, b.icon)) return false
+    return sameHeaderDelegate(a.onClickDelegate, b.onClickDelegate)
+}
+
+private fun sameHeaderDelegate(a: OnClickDelegate?, b: OnClickDelegate?): Boolean {
+    if (a === b) return true
+    if (a == null || b == null) return false
+    return a.isParkedOnly == b.isParkedOnly && a.javaClass == b.javaClass
+}
+
+/**
+ * Compares icons without CarIcon.equals's bitmap blind spot: CarIcon.equals treats any two custom
+ * bitmaps as equal, which would hide distinct icon-only actions.
+ */
+private fun sameHeaderIcon(a: androidx.car.app.model.CarIcon?, b: androidx.car.app.model.CarIcon?): Boolean {
+    if (a === b) return true
+    if (a == null || b == null) return false
+    if (a.type != b.type || a.tint != b.tint) return false
+    if (a.type != androidx.car.app.model.CarIcon.TYPE_CUSTOM) return true
+    val ia = runCatching { a.icon }.getOrNull() ?: return runCatching { b.icon }.getOrNull() == null
+    val ib = runCatching { b.icon }.getOrNull() ?: return false
+    if (ia === ib) return true
+    if (ia.type != ib.type) return false
+    return when (ia.type) {
+        androidx.core.graphics.drawable.IconCompat.TYPE_RESOURCE ->
+            runCatching { ia.resPackage == ib.resPackage && ia.resId == ib.resId }.getOrDefault(false)
+        androidx.core.graphics.drawable.IconCompat.TYPE_URI,
+        androidx.core.graphics.drawable.IconCompat.TYPE_URI_ADAPTIVE_BITMAP ->
+            runCatching { ia.uri == ib.uri }.getOrDefault(false)
+        androidx.core.graphics.drawable.IconCompat.TYPE_BITMAP,
+        androidx.core.graphics.drawable.IconCompat.TYPE_ADAPTIVE_BITMAP -> {
+            val ba = runCatching { ia.bitmap }.getOrNull()
+            val bb = runCatching { ib.bitmap }.getOrNull()
+            ba != null && bb != null && ba.width == bb.width && ba.height == bb.height && ba.sameAs(bb)
+        }
+        else -> false
+    }
+}
 
 /**
  * Full-screen frame shared by the non-map templates: header bar, content, and the template's

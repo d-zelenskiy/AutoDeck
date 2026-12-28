@@ -1,29 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Car display frame -->
+    <!-- Back card -->
     <path
-        android:fillColor="#8BD6B3"
-        android:pathData="M39,29 H69 A12,12 0 0 1 81,41 V67 A12,12 0 0 1 69,79 H39 A12,12 0 0 1 27,67 V41 A12,12 0 0 1 39,29 Z" />
-    <!-- Display glass -->
+        android:fillColor="#730F766E"
+        android:pathData="M53,31 H67 A10,10 0 0 1 77,41 V55 A10,10 0 0 1 67,65 H53 A10,10 0 0 1 43,55 V41 A10,10 0 0 1 53,31 Z" />
+    <!-- Middle card -->
     <path
-        android:fillColor="#0C2018"
-        android:pathData="M40,33 H68 A9,9 0 0 1 77,42 V66 A9,9 0 0 1 68,75 H40 A9,9 0 0 1 31,66 V42 A9,9 0 0 1 40,33 Z" />
-    <!-- Main app tile with projection / play glyph -->
+        android:fillColor="#FF0F766E"
+        android:pathData="M47,37 H61 A10,10 0 0 1 71,47 V61 A10,10 0 0 1 61,71 H47 A10,10 0 0 1 37,61 V47 A10,10 0 0 1 47,37 Z" />
+    <!-- Front card with four cut-outs -->
     <path
-        android:fillColor="#A7F3CE"
-        android:pathData="M40.5,37 H47 A5.5,5.5 0 0 1 52.5,42.5 V65.5 A5.5,5.5 0 0 1 47,71 H40.5 A5.5,5.5 0 0 1 35,65.5 V42.5 A5.5,5.5 0 0 1 40.5,37 Z" />
-    <path
-        android:fillColor="#003824"
-        android:pathData="M40.5,46.5 L40.5,61.5 L50,54 Z" />
-    <!-- Secondary app tiles -->
-    <path
-        android:fillColor="#FFB598"
-        android:pathData="M60.5,37 H67.5 A5.5,5.5 0 0 1 73,42.5 V47.5 A5.5,5.5 0 0 1 67.5,53 H60.5 A5.5,5.5 0 0 1 55,47.5 V42.5 A5.5,5.5 0 0 1 60.5,37 Z" />
-    <path
-        android:fillColor="#8BD6B3"
-        android:pathData="M60.5,57 H67.5 A5.5,5.5 0 0 1 73,62.5 V66 A5.5,5.5 0 0 1 67.5,71.5 H60.5 A5.5,5.5 0 0 1 55,66 V62.5 A5.5,5.5 0 0 1 60.5,57 Z" />
+        android:fillType="evenOdd"
+        android:pathData="M41,43 H55 A10,10 0 0 1 65,53 V67 A10,10 0 0 1 55,77 H41 A10,10 0 0 1 31,67 V53 A10,10 0 0 1 41,43 Z M41.2,51 H43.8 A2.2,2.2 0 0 1 46,53.2 V55.8 A2.2,2.2 0 0 1 43.8,58 H41.2 A2.2,2.2 0 0 1 39,55.8 V53.2 A2.2,2.2 0 0 1 41.2,51 Z M52.2,51 H54.8 A2.2,2.2 0 0 1 57,53.2 V55.8 A2.2,2.2 0 0 1 54.8,58 H52.2 A2.2,2.2 0 0 1 50,55.8 V53.2 A2.2,2.2 0 0 1 52.2,51 Z M41.2,62 H43.8 A2.2,2.2 0 0 1 46,64.2 V66.8 A2.2,2.2 0 0 1 43.8,69 H41.2 A2.2,2.2 0 0 1 39,66.8 V64.2 A2.2,2.2 0 0 1 41.2,62 Z M52.2,62 H54.8 A2.2,2.2 0 0 1 57,64.2 V66.8 A2.2,2.2 0 0 1 54.8,69 H52.2 A2.2,2.2 0 0 1 50,66.8 V64.2 A2.2,2.2 0 0 1 52.2,62 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="31"
+                android:startY="43"
+                android:endX="65"
+                android:endY="77">
+                <item android:offset="0.0" android:color="#FF8BD6B3" />
+                <item android:offset="1.0" android:color="#FF5EEAD4" />
+            </gradient>
+        </aapt:attr>
+    </path>
 </vector>

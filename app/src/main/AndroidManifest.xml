@@ -65,6 +65,10 @@
         <intent>
             <action android:name="androidx.car.app.CarAppService" />
         </intent>
+        <!-- Speech recognition service for the car keyboard's voice input. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
     </queries>
 
     <application

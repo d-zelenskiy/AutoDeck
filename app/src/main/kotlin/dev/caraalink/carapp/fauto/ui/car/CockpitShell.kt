@@ -86,6 +86,7 @@ private object Co {
     val accent = Color(0xFFADC6FF)
     val cyan = Color(0xFF38BDF8)
     val success = Color(0xFF53E16F)
+    val bad = Color(0xFFFF6B7A)
     val onAccent = Color(0xFF0B1220)
 }
 
@@ -183,9 +184,9 @@ private fun CockpitDock(state: CarUiState, actions: CarActions, onCollapse: () -
         Modifier.fillMaxHeight().width(104.dp).clip(RoundedCornerShape(28.dp))
             .background(Co.dock).border(1.dp, Co.glassLine, RoundedCornerShape(28.dp)),
     ) {
-        // Fixed brand/clock/collapse and gaps need ~258 dp; share the rest among the 5 nav buttons so
+        // Fixed brand/clock/status/collapse and gaps need ~298 dp; share the rest among the 5 nav buttons so
         // the dock fits short (540 dp logical) car screens instead of clipping its bottom.
-        val navSize = ((maxHeight - 258.dp) / 5).coerceIn(40.dp, 62.dp)
+        val navSize = ((maxHeight - 298.dp) / 5).coerceIn(40.dp, 62.dp)
         Column(
             Modifier.fillMaxSize().padding(vertical = 18.dp, horizontal = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -203,6 +204,10 @@ private fun CockpitDock(state: CarUiState, actions: CarActions, onCollapse: () -
                 CarGlyph("home", stringResource(R.string.dash_menu_home), Color.White, Modifier.size(30.dp))
             }
             Clock()
+            PhoneStatusCluster(
+                StatusColors(Co.text, Co.muted, Co.bad, Co.dock),
+                StatusLayout.BatteryOnly,
+            )
 
             Spacer(Modifier.weight(1f))
             CockpitNav("home", stringResource(R.string.dash_menu_home), onDashboard, navSize) { actions.goHome() }

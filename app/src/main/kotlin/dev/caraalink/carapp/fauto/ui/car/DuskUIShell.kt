@@ -203,6 +203,11 @@ private fun DuskRail(state: CarUiState, actions: CarActions, palette: HybridPale
             }
         }
         Clock()
+        Spacer(Modifier.height(6.dp))
+        PhoneStatusCluster(
+            StatusColors(palette.text, palette.muted, palette.bad, palette.card),
+            StatusLayout.Stacked,
+        )
         Spacer(Modifier.height(10.dp))
         DuskMic(state.listening, palette) { actions.assistant() }
     }
@@ -349,6 +354,11 @@ private fun DuskHeader(state: CarUiState, actions: CarActions, palette: HybridPa
                     Clock()
                     Spacer(Modifier.width(10.dp))
                     WeatherChip(state.weather)
+                    Spacer(Modifier.width(8.dp))
+                    PhoneStatusCluster(
+                        StatusColors(palette.text, palette.muted, palette.bad, palette.card),
+                        StatusLayout.Bar,
+                    )
                 }
             }
             DuskSegmented(mapMusic, palette, Modifier) { onMapMusicChange(it) }

@@ -90,6 +90,7 @@ private object Cp {
     val glassLine = Color.White.copy(alpha = 0.20f)
     val tile = Color.White.copy(alpha = 0.14f)
     val tileLine = Color.White.copy(alpha = 0.22f)
+    val low = Color(0xFFFF8A94)
     val playBg = Color.White
     val playFg = Color(0xFF1A1030)
     val base = Color(0xFF0A0B1A)
@@ -245,7 +246,7 @@ private fun CarPlayDock(state: CarUiState, actions: CarActions) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        CpStatus(state)
+        CpStatus()
         recents.forEach { app -> CpTile(app, 88, 26) { actions.openApp(app) } }
         Spacer(Modifier.weight(1f))
         // Mic kept as a small glass circle (CarPlay has no dock mic, but F-Auto needs the assistant
@@ -265,9 +266,9 @@ private fun CarPlayDock(state: CarUiState, actions: CarActions) {
     }
 }
 
-/** Big clock + a status line (signal glyph · battery %), matching `.st` in the mockup. */
+/** Big clock + signal/battery cluster, matching `.st` in the mockup. */
 @Composable
-private fun CpStatus(state: CarUiState) {
+private fun CpStatus() {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
         while (true) { now = System.currentTimeMillis(); delay(1_000 - now % 1_000 + 5) }
@@ -275,15 +276,15 @@ private fun CpStatus(state: CarUiState) {
     val ctx = LocalContext.current
     val is24 = android.text.format.DateFormat.is24HourFormat(ctx)
     val time = android.text.format.DateFormat.format(if (is24) "H:mm" else "h:mm", now).toString()
-    val battery = remember {
-        val i = ctx.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
-        val level = i?.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1) ?: -1
-        val scale = i?.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1) ?: -1
-        if (level >= 0 && scale > 0) level * 100 / scale else -1
-    }
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(time, style = MaterialTheme.typography.headlineMedium, color = Cp.text, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        Text(if (battery >= 0) "▮▮▮▮ · $battery%" else "▮▮▮▮", style = MaterialTheme.typography.labelMedium, color = Cp.muted, maxLines = 1)
+        PhoneStatusCluster(
+            StatusColors(Cp.text, Cp.muted, Cp.low, Cp.base),
+            StatusLayout.Bar,
+            showNetwork = true,
+            compact = true,
+            signalOnly = true,
+        )
     }
 }
 

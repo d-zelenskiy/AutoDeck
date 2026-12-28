@@ -408,6 +408,29 @@
     <string name="common_unsupported_screen">Этот экран пока не поддерживается</string>
     <string name="kbd_letters_label">АБВ</string>
     <string name="kbd_symbols_label">\?123</string>
+    <string name="kbd_symbols_compact">123</string>
+    <string name="kbd_lang_ru_label" translatable="false">РУ</string>
+    <string name="kbd_lang_en_label" translatable="false">EN</string>
+    <string name="kbd_layout_ru">Русская раскладка</string>
+    <string name="kbd_layout_en">Английская раскладка</string>
+    <string name="kbd_lang_switch">Раскладка %1$s, переключить на %2$s</string>
+    <string name="kbd_letters_cyrillic">АБВ</string>
+    <string name="kbd_letters_latin">ABC</string>
+    <string name="kbd_voice_start">Голосовой ввод</string>
+    <string name="kbd_voice_listening">Говорите…</string>
+    <string name="kbd_voice_ready">Готово</string>
+    <string name="kbd_voice_cancel">Отмена</string>
+    <string name="kbd_voice_retry">Повторить</string>
+    <string name="kbd_voice_close">Закрыть</string>
+    <string name="kbd_voice_no_match">Не удалось распознать. Попробуйте ещё раз</string>
+    <string name="kbd_voice_no_permission">Нет доступа к микрофону. Разрешите его в AutoDeck на телефоне</string>
+    <string name="kbd_voice_network">Распознаванию речи нужна сеть</string>
+    <string name="kbd_voice_unavailable">Распознавание речи недоступно</string>
+    <string name="kbd_shift">Регистр</string>
+    <string name="kbd_backspace">Удалить</string>
+    <string name="kbd_space">Пробел</string>
+    <string name="kbd_hide">Скрыть клавиатуру</string>
+    <string name="kbd_submit">Отправить</string>
     <string name="media_action_search">Поиск</string>
     <string name="media_playing_from">Играет из %1$s</string>
     <string name="msg_message_count_many">Сообщений: %1$d</string>
@@ -835,7 +858,7 @@
     <string name="dash_now_playing">Сейчас играет</string>
     <string name="dash_nav">Навигация</string>
     <string name="dash_media">Медиа</string>
-    <string name="dash_menu_exit_to_car">Выйти в автомобиль</string>
+    <string name="dash_menu_exit_to_car">Выход</string>
     <string name="offline_map_label">Офлайн-карты</string>
     <string name="offline_map_none">Офлайн-карт пока нет. Скачайте карту страны в «Настройки → Офлайн-карты».</string>
     <string name="setup_page_offline_maps_title">Офлайн-карты</string>
@@ -935,6 +958,12 @@
     <string name="phone_keypad_delete">Удалить</string>
     <string name="phone_status_wifi">Wi-Fi</string>
     <string name="phone_status_charging">Зарядка</string>
+    <string name="phone_status_battery">Батарея %1$d%%</string>
+    <string name="phone_status_battery_charging">Батарея %1$d%%, зарядка</string>
+    <string name="phone_status_battery_low">Батарея %1$d%%, низкий заряд</string>
+    <string name="phone_status_battery_unknown">Заряд батареи неизвестен</string>
+    <string name="phone_status_signal">Сигнал %1$d из 4</string>
+    <string name="phone_status_no_signal">Нет сигнала</string>
     <string name="phone_incoming_call">Входящий звонок</string>
     <string name="phone_call_fallback_name">Звонок</string>
     <string name="phone_action_decline">Отклонить</string>

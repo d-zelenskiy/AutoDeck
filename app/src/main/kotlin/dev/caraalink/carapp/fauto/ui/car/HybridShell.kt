@@ -414,7 +414,8 @@ private fun HybridBottomBar(state: CarUiState, actions: CarActions, palette: Hyb
         }
         BoxWithConstraints(Modifier.fillMaxWidth().height(96.dp)) {
             // The route pill is the one thing a narrow head unit can do without: the rail's Maps tab is right there.
-            val roomy = maxWidth >= 900.dp
+            val boxWidth = maxWidth
+            val roomy = boxWidth >= 900.dp
             Row(Modifier.fillMaxSize().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(
                     Modifier.weight(1.2f).clip(RoundedCornerShape(20.dp)).clickable { media?.let(actions::openApp) ?: actions.openLauncher() }.padding(vertical = 6.dp),
@@ -462,7 +463,10 @@ private fun HybridBottomBar(state: CarUiState, actions: CarActions, palette: Hyb
                     if (state.unseen > 0) Box(Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 14.dp).size(13.dp).clip(CircleShape).background(palette.warn).border(2.dp, palette.card2, CircleShape))
                 }
                 Spacer(Modifier.width(12.dp))
-                PhoneStatusIcons()
+                PhoneStatusCluster(
+                    StatusColors(palette.text, palette.muted, palette.bad, palette.card),
+                    if (boxWidth >= 760.dp) StatusLayout.Bar else StatusLayout.BatteryOnly,
+                )
             }
         }
     }
