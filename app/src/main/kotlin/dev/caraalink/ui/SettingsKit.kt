@@ -20,6 +20,9 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -41,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -51,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.caraalink.R
+import dev.caraalink.desktop.LauncherTheme
 import dev.caraalink.ui.theme.Dash
 
 /**
@@ -95,8 +100,8 @@ enum class DashChipTone { OK, ATTENTION, NEUTRAL }
 @Composable
 fun DashChip(text: String, tone: DashChipTone, modifier: Modifier = Modifier) {
     val bg = when (tone) {
-        DashChipTone.OK -> Dash.Teal.copy(alpha = 0.12f)
-        DashChipTone.ATTENTION -> Dash.Amber.copy(alpha = 0.14f)
+        DashChipTone.OK -> Dash.GlowTeal
+        DashChipTone.ATTENTION -> Dash.GlowAmber
         DashChipTone.NEUTRAL -> Dash.Track
     }
     val fg = when (tone) {
@@ -329,6 +334,169 @@ fun <T> DashChoiceDialog(
                 }
             }
         }
+    }
+}
+
+/**
+ * Dashboard-styled theme picker matching [DashChoiceDialog]: lighting mode segmented pills and
+ * the four launcher palettes with swatches of the currently selected scheme. Every tap applies
+ * immediately and keeps the dialog open; back or the close link dismisses.
+ */
+@Composable
+fun DashThemeDialog(
+    title: String,
+    themeId: Int,
+    dark: Boolean,
+    onDarkChange: (Boolean) -> Unit,
+    onThemeChange: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        BoxWithConstraints(
+            Modifier.fillMaxSize().padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            val shape = RoundedCornerShape(20.dp)
+            val bodyMaxHeight = maxHeight * 0.7f
+            Column(
+                Modifier
+                    .widthIn(max = 420.dp)
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(Dash.Tile)
+                    .border(1.dp, Dash.TileBorder, shape)
+                    .padding(20.dp),
+            ) {
+                Text(
+                    title,
+                    color = Dash.Text,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(12.dp))
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = bodyMaxHeight)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    DashSectionLabel(stringResource(R.string.launcher_mode_title))
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        Modifier.fillMaxWidth().selectableGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ModePill(
+                            text = stringResource(R.string.theme_mode_dark_short),
+                            selected = dark,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onDarkChange(true) },
+                        )
+                        ModePill(
+                            text = stringResource(R.string.theme_mode_light_short),
+                            selected = !dark,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onDarkChange(false) },
+                        )
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    DashSectionLabel(stringResource(R.string.launcher_palette_title_short))
+                    Spacer(Modifier.height(8.dp))
+                    Column(
+                        Modifier.fillMaxWidth().selectableGroup(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        LauncherTheme.all.forEach { theme ->
+                            val isSelected = theme.id == themeId
+                            val tc = if (dark) theme.dark else theme.light
+                            val rowShape = RoundedCornerShape(12.dp)
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 52.dp)
+                                    .clip(rowShape)
+                                    .background(if (isSelected) Dash.GlowTeal else Color.Transparent)
+                                    .border(1.5.dp, if (isSelected) Dash.Teal else Dash.TileBorder, rowShape)
+                                    .selectable(
+                                        selected = isSelected,
+                                        role = Role.RadioButton,
+                                        onClick = { onThemeChange(theme.id) },
+                                    )
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(tc.primary)
+                                        .border(1.dp, Dash.TileBorder, CircleShape),
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    stringResource(theme.nameRes),
+                                    color = if (isSelected) Dash.Text else Dash.Muted,
+                                    fontSize = 16.sp,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (isSelected) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Icon(
+                                        Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = Dash.Teal,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    DashLink(stringResource(R.string.close), onDismiss)
+                }
+            }
+        }
+    }
+}
+
+/** One equal-width segment of the lighting-mode switch: teal fill when selected, track when not. */
+@Composable
+private fun ModePill(
+    text: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val pillShape = RoundedCornerShape(999.dp)
+    Box(
+        modifier
+            .heightIn(min = 48.dp)
+            .clip(pillShape)
+            .background(if (selected) Dash.Teal else Dash.Track)
+            .border(1.5.dp, if (selected) Dash.Teal else Dash.TileBorder, pillShape)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            color = if (selected) Dash.OnAlert else Dash.Text,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 

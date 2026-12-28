@@ -184,7 +184,7 @@ fun Telltale(icon: Painter, label: String, lamp: Lamp, onClick: (() -> Unit)? = 
     val color = when (lamp) {
         Lamp.ON -> Dash.Teal
         Lamp.ALERT -> Dash.Amber
-        Lamp.OFF -> Color(0xFF34444A)
+        Lamp.OFF -> Dash.Muted.copy(alpha = 0.5f)
     }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -202,7 +202,7 @@ fun Telltale(icon: Painter, label: String, lamp: Lamp, onClick: (() -> Unit)? = 
         ) {
             Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
         }
-        Text(label.uppercase(), color = if (lamp == Lamp.OFF) Color(0xFF56656B) else Dash.Muted, fontSize = 10.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Bold)
+        Text(label.uppercase(), color = if (lamp == Lamp.OFF) Dash.Muted.copy(alpha = 0.8f) else Dash.Muted, fontSize = 10.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -237,7 +237,7 @@ fun AmberButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
             .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = Color(0xFF1A0F02), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
+        Text(text, color = Dash.OnAlert, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
     }
 }
 

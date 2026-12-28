@@ -282,6 +282,10 @@
 
     <!-- Diagnostics & FAQ -->
     <string name="settings_car_theme">Тема экрана</string>
+    <string name="theme_summary">%1$s · %2$s</string>
+    <string name="theme_mode_dark_short">Тёмная</string>
+    <string name="theme_mode_light_short">Светлая</string>
+    <string name="launcher_palette_title_short">Палитра</string>
     <string name="theme_militech">Шалфей</string>
     <string name="theme_arasaka">Океан</string>
     <string name="theme_netrunner">Янтарь</string>
@@ -1034,6 +1038,7 @@
     <string name="dash_greeting_morning">Доброе утро</string>
     <string name="dash_greeting_afternoon">Добрый день</string>
     <string name="dash_greeting_evening">Добрый вечер</string>
+    <string name="dash_greeting_night">Доброй ночи</string>
     <string name="dash_continue">Продолжить</string>
     <string name="dash_suggested">Подсказки</string>
     <string name="dash_recent_apps">Последние приложения</string>

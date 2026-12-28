@@ -959,14 +959,18 @@ private fun RecentNoticeRow(n: CarNotice, driving: Boolean, palette: HybridPalet
     }
 }
 
-/** "Good morning/afternoon/evening" by the phone's clock, in the phone's language. */
+/**
+ * "Good morning/afternoon/evening/night" by the phone's clock, in the phone's language.
+ * Morning 05:00–11:59, afternoon 12:00–17:59, evening 18:00–22:59, night 23:00–04:59.
+ */
 @Composable
 internal fun greeting(): String {
     val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
     return stringResource(when {
-        hour < 12 -> R.string.dash_greeting_morning
-        hour < 18 -> R.string.dash_greeting_afternoon
-        else -> R.string.dash_greeting_evening
+        hour in 5..11 -> R.string.dash_greeting_morning
+        hour in 12..17 -> R.string.dash_greeting_afternoon
+        hour in 18..22 -> R.string.dash_greeting_evening
+        else -> R.string.dash_greeting_night
     })
 }
 

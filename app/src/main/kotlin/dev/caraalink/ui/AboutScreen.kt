@@ -29,7 +29,7 @@ import dev.caraalink.ui.theme.Dash
 
 private const val CREDIT_URL = "https://github.com/d-zelenskiy"
 private const val LICENSE_URL = "https://www.gnu.org/licenses/gpl-3.0.html"
-private const val SOURCE_URL = "https://github.com/d-zelenskiy"
+private const val SOURCE_URL = "https://github.com/d-zelenskiy/AutoDeck"
 
 @Composable
 fun AboutScreen(onBack: () -> Unit) {

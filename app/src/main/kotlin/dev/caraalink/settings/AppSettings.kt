@@ -74,7 +74,7 @@ object AppSettings {
     fun usedCarApps(context: Context): Boolean = prefs(context).getBoolean("car_apps_used", false)
     fun setUsedCarApps(context: Context) = prefs(context).edit().putBoolean("car_apps_used", true).apply()
 
-    /** Material You palette of the car launcher (0 Sage, 1 Cobalt, 2 Terracotta, 3 Violet). */
+    /** Material You palette of the car launcher (0 Sage, 1 Ocean, 2 Amber, 3 Lavender). */
     fun carLauncherTheme(context: Context): Int = prefs(context).getInt("car_launcher_theme", 0).coerceIn(0, 3)
     fun setCarLauncherTheme(context: Context, value: Int) =
         prefs(context).edit().putInt("car_launcher_theme", value.coerceIn(0, 3)).apply()

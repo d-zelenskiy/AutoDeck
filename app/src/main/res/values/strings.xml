@@ -285,6 +285,10 @@
 
     <!-- Diagnostics & FAQ -->
     <string name="settings_car_theme">Screen theme</string>
+    <string name="theme_summary">%1$s · %2$s</string>
+    <string name="theme_mode_dark_short">Dark</string>
+    <string name="theme_mode_light_short">Light</string>
+    <string name="launcher_palette_title_short">Palette</string>
     <string name="theme_militech">Sage</string>
     <string name="theme_arasaka">Ocean</string>
     <string name="theme_netrunner">Amber</string>
@@ -1037,6 +1041,7 @@
     <string name="dash_greeting_morning">Good morning</string>
     <string name="dash_greeting_afternoon">Good afternoon</string>
     <string name="dash_greeting_evening">Good evening</string>
+    <string name="dash_greeting_night">Good night</string>
     <string name="dash_continue">Continue</string>
     <string name="dash_suggested">Suggested</string>
     <string name="dash_recent_apps">Recent apps</string>
