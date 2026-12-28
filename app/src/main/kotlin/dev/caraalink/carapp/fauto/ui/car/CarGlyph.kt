@@ -21,7 +21,7 @@ internal fun CarGlyph(
 ) {
     val res = when (name) {
         "home" -> R.drawable.ic_arctic_ui_home
-        "navigate" -> R.drawable.ic_arctic_ui_navigate
+        "navigate" -> R.drawable.ic_arctic_ui_compass
         "music" -> R.drawable.ic_arctic_ui_music
         "phone" -> R.drawable.ic_arctic_ui_phone
         "chat" -> R.drawable.ic_arctic_ui_chat
