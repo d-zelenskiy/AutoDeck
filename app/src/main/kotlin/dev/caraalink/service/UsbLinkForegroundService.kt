@@ -19,6 +19,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import dev.caraalink.MainActivity
@@ -31,7 +32,6 @@ import dev.caraalink.connection.CarLink
 import dev.caraalink.connection.WirelessPhase
 import dev.caraalink.diagnostics.AdbHandshakeProbe
 import dev.caraalink.diagnostics.DiagnosticLogger
-import dev.caraalink.link.QdTransport
 import dev.caraalink.link.SocketTransport
 import dev.caraalink.usb.UsbAccessoryConnection
 import dev.caraalink.wireless.CarHello
@@ -78,6 +78,7 @@ class UsbLinkForegroundService : Service() {
     // up instead of retrying forever.
     private var transportReconnectAttempts = 0
     private var transportReconnectRunnable: Runnable? = null
+    private var sessionIsQd = false
     private var stopping = false
     /** True between a cable detach and the delayed hand-over to the remembered wireless car. */
     private var autoSwitchPending = false
@@ -140,6 +141,7 @@ class UsbLinkForegroundService : Service() {
         // End the dead session quietly: releases AA probe, encoder and displays without
         // reporting ERROR or stopping the service during the replug grace period.
         val ended = session
+        if (ended != null) recordQdCloseIfNeeded()
         ended?.stopFromDetach()
         if (session === ended) session = null
         ConnectionStateHolder.update {
@@ -239,10 +241,15 @@ class UsbLinkForegroundService : Service() {
         // A fresh connect request from outside (user action, accessory
         // attach) -- not an internal transport-failure retry -- so the
         // backoff/stop state from any earlier reconnect attempt no longer
-        // applies.
+        // applies. QDLink re-enumerates the accessory immediately after a
+        // session closes, so don't let that reset its quiet period/backoff.
+        val qd = UsbAccessoryConnection.isQdLink(accessory)
+        val quietLeftMs = if (qd && lastQdCloseAt > 0L) {
+            (QD_MIN_QUIET_MS - (SystemClock.elapsedRealtime() - lastQdCloseAt)).coerceAtLeast(0L)
+        } else 0L
         transportReconnectRunnable?.let { handler.removeCallbacks(it) }
         transportReconnectRunnable = null
-        transportReconnectAttempts = 0
+        if (quietLeftMs == 0L) transportReconnectAttempts = 0
         stopping = false
         detaching = false
         // CRASH SEEN ON REAL HARDWARE (claude/roadmap.md): starting a
@@ -261,7 +268,20 @@ class UsbLinkForegroundService : Service() {
         }
         if (started) {
             acquireWakeLock()
-            begin(accessory)
+            if (quietLeftMs > 0L) {
+                Log.i(TAG, "handleStart: QDLink quiet period, waiting ${quietLeftMs}ms before reopening")
+                val runnable = Runnable {
+                    transportReconnectRunnable = null
+                    if (!stopping && !detaching && pendingAccessory === accessory &&
+                        UsbAccessoryConnection.isHeadUnitAttached(this)) {
+                        begin(accessory)
+                    }
+                }
+                transportReconnectRunnable = runnable
+                handler.postDelayed(runnable, quietLeftMs)
+            } else {
+                begin(accessory)
+            }
         }
     }
 
@@ -296,12 +316,16 @@ class UsbLinkForegroundService : Service() {
         Log.i(TAG, "beginSession: ${accessory.manufacturer}/${accessory.model}")
         sniffer?.stop()
         adbProbe?.stop()
+        if (session != null) recordQdCloseIfNeeded()
+        sessionIsQd = UsbAccessoryConnection.isQdLink(accessory)
         session?.stop()
         lateinit var s: CarSession
         s = CarSession(this, accessory) { reason ->
             handler.post {
                 if (session !== s) return@post
                 Log.i(TAG, "session ended: $reason")
+                if (UsbAccessoryConnection.isQdLink(accessory)) lastQdCloseAt = SystemClock.elapsedRealtime()
+                sessionIsQd = false
                 session = null
                 if (autoSwitchPending) {
                     Log.i(TAG, "session ended while waiting to switch to wireless")
@@ -315,6 +339,8 @@ class UsbLinkForegroundService : Service() {
         session = s
         if (!s.start()) {
             ConnectionStateHolder.update { it.copy(phase = ConnectionPhase.ERROR, lastError = "openAccessory() returned null") }
+            if (sessionIsQd) lastQdCloseAt = SystemClock.elapsedRealtime()
+            sessionIsQd = false
             session = null
             // openAccessory() can fail this way for a beat right after a
             // physical USB-C reconnect (uevent port0-partner "add" lands a
@@ -345,6 +371,7 @@ class UsbLinkForegroundService : Service() {
         stopping = true
         closeWireless(disconnect = true)
         ConnectionStateHolder.removeListener(stateListener)
+        if (session != null) recordQdCloseIfNeeded()
         session?.stop()
         session = null
         detachStopRunnable?.let { handler.removeCallbacks(it) }
@@ -469,6 +496,7 @@ class UsbLinkForegroundService : Service() {
         sniffer?.stop()
         adbProbe?.stop()
         adbProbe = null
+        if (session != null) recordQdCloseIfNeeded()
         session?.stop()
         session = null
         ConnectionStateHolder.update {
@@ -679,6 +707,11 @@ class UsbLinkForegroundService : Service() {
         reason.contains("read failed", ignoreCase = true) || reason.contains("write failed", ignoreCase = true) ||
             reason.startsWith("watchdog")
 
+    private fun recordQdCloseIfNeeded() {
+        if (sessionIsQd) lastQdCloseAt = SystemClock.elapsedRealtime()
+        sessionIsQd = false
+    }
+
     private fun scheduleTransportReconnect() {
         val accessory = pendingAccessory ?: return
         if (!UsbAccessoryConnection.isHeadUnitAttached(this)) {
@@ -686,7 +719,7 @@ class UsbLinkForegroundService : Service() {
             handleUsbDetached()
             return
         }
-        val qd = accessory.manufacturer == QdTransport.MANUFACTURER
+        val qd = UsbAccessoryConnection.isQdLink(accessory)
         // QDLink keeps trying while plugged in; an unplug still stops the service through detachReceiver.
         if (!qd && transportReconnectAttempts >= MAX_TRANSPORT_RECONNECT_ATTEMPTS) {
             Log.w(TAG, "scheduleTransportReconnect: giving up after $transportReconnectAttempts attempts")
@@ -694,8 +727,12 @@ class UsbLinkForegroundService : Service() {
             return
         }
         transportReconnectAttempts++
-        val delayMs = if (qd) QD_RECONNECT_DELAYS_MS[minOf(transportReconnectAttempts, QD_RECONNECT_DELAYS_MS.size) - 1]
+        val baseDelayMs = if (qd) QD_RECONNECT_DELAYS_MS[minOf(transportReconnectAttempts, QD_RECONNECT_DELAYS_MS.size) - 1]
             else TRANSPORT_RECONNECT_BASE_DELAY_MS * (1L shl (transportReconnectAttempts - 1))
+        val quietLeftMs = if (qd && lastQdCloseAt > 0L) {
+            (QD_MIN_QUIET_MS - (SystemClock.elapsedRealtime() - lastQdCloseAt)).coerceAtLeast(0L)
+        } else 0L
+        val delayMs = maxOf(baseDelayMs, quietLeftMs)
         Log.i(TAG, "scheduleTransportReconnect: attempt $transportReconnectAttempts in ${delayMs}ms")
         val runnable = Runnable {
             transportReconnectRunnable = null
@@ -734,6 +771,7 @@ class UsbLinkForegroundService : Service() {
         detachStopRunnable = null
         pendingAccessory = null
         closeWireless(disconnect = true)
+        if (session != null) recordQdCloseIfNeeded()
         session?.stop()
         session = null
         // Wireless sessions leave Android Auto running for a handover; the service ending is the last owner.
@@ -874,8 +912,11 @@ class UsbLinkForegroundService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val MAX_TRANSPORT_RECONNECT_ATTEMPTS = 4
         private const val TRANSPORT_RECONNECT_BASE_DELAY_MS = 2_000L
-        /** QDLink ignores a cable session within 6 s of the last one (Shams-eldin's Emgrand Auto, from QDLink's code). */
-        private val QD_RECONNECT_DELAYS_MS = longArrayOf(6_000, 6_000, 10_000, 30_000, 60_000)
+        /** Shared across service instances: QDLink ignores a cable session within ~6 s of the last one. */
+        @Volatile private var lastQdCloseAt = 0L
+        /** Stay safely past that quiet-period boundary. */
+        private const val QD_MIN_QUIET_MS = 7_000L
+        private val QD_RECONNECT_DELAYS_MS = longArrayOf(7_000, 10_000, 20_000, 30_000, 60_000)
         private const val OPEN_TO_RECONNECT_ID = 4
         /** Long enough to outlast a Wi-Fi Direct that answers BUSY for a while after the last drive. */
         private const val SEARCH_TIMEOUT_MS = 60_000L

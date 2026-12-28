@@ -76,7 +76,7 @@ class CarSession(
                 accessoryModel = accessory.model, lastError = null)
         }
         features.start()
-        transport = if (accessory.manufacturer == QdTransport.MANUFACTURER) {
+        transport = if (UsbAccessoryConnection.isQdLink(accessory)) {
             QdTransport(conn, logger, this, ::onTransportClosed).also { it.start() }
         } else {
             AdbTransport(conn, logger, channels(), ::onTransportClosed).also { it.start() }

@@ -37,14 +37,16 @@ class UsbAccessoryConnection private constructor(
         private const val QDLINK_MANUFACTURER = "Neusoft"
         private const val QDLINK_MODEL = "QDriveLink"
 
+        fun isQdLink(accessory: UsbAccessory): Boolean =
+            accessory.manufacturer == QDLINK_MANUFACTURER && accessory.model == QDLINK_MODEL
+
         /** True while a supported car head unit is physically attached over USB (not just granted). */
         fun isHeadUnitAttached(context: Context): Boolean {
             val manager = context.getSystemService(Context.USB_SERVICE) as? UsbManager ?: return false
             @Suppress("DEPRECATION")
             val attached = manager.accessoryList ?: return false
             return attached.any { accessory ->
-                (accessory.manufacturer == CARBIT_MANUFACTURER && accessory.model == CARBIT_MODEL) ||
-                    (accessory.manufacturer == QDLINK_MANUFACTURER && accessory.model == QDLINK_MODEL)
+                (accessory.manufacturer == CARBIT_MANUFACTURER && accessory.model == CARBIT_MODEL) || isQdLink(accessory)
             }
         }
 
