@@ -49,19 +49,15 @@
 
 <table align="center">
   <tr>
-    <td align="center" width="25%">
+    <td align="center" width="33%">
       <img src="screenshots/theme_home_light.png" alt="Главный экран приложения на телефоне в светлой теме" width="220"><br>
       <sub>Главный экран приложения в светлой теме</sub>
     </td>
-    <td align="center" width="25%">
-      <img src="screenshots/launcher_light.png" alt="Лаунчер приложений в светлой теме" width="220"><br>
-      <sub>Лаунчер приложений в светлой теме</sub>
-    </td>
-    <td align="center" width="25%">
+    <td align="center" width="33%">
       <img src="screenshots/theme_dialog_dark.png" alt="Выбор темы экрана — тёмная тема" width="220"><br>
       <sub>Выбор темы экрана — тёмная тема</sub>
     </td>
-    <td align="center" width="25%">
+    <td align="center" width="33%">
       <img src="screenshots/theme_dialog_light.png" alt="Выбор темы экрана — светлая тема" width="220"><br>
       <sub>Выбор темы экрана — светлая тема</sub>
     </td>
