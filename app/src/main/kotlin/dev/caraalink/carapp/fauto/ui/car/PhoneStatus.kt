@@ -79,7 +79,7 @@ object PhoneStatusMonitor {
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private var started = false
+    private var owners = 0
     private var appContext: Context? = null
     private var batteryReceiver: BroadcastReceiver? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -97,9 +97,11 @@ object PhoneStatusMonitor {
 
     @Synchronized
     fun start(context: Context) {
-        if (started) return
+        // Balanced per owner (service + launcher + preview): only the first start registers,
+        // only the last stop unregisters.
+        owners += 1
+        if (owners > 1) return
         val app = context.applicationContext
-        started = true
         appContext = app
 
         val cm = app.getSystemService(ConnectivityManager::class.java)
@@ -172,8 +174,9 @@ object PhoneStatusMonitor {
 
     @Synchronized
     fun stop() {
-        if (!started) return
-        started = false
+        if (owners == 0) return
+        owners -= 1
+        if (owners > 0) return
         mainHandler.removeCallbacks(watchdog)
         val app = appContext
         appContext = null
@@ -242,7 +245,13 @@ object PhoneStatusMonitor {
         val plugged = (intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
         val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
         val battery = if (level < 0 || scale <= 0) null else (level * 100 / scale).coerceIn(0, 100)
-        val charging = plugged && status != BatteryManager.BATTERY_STATUS_FULL
+        val charging = when (status) {
+            BatteryManager.BATTERY_STATUS_CHARGING -> true
+            BatteryManager.BATTERY_STATUS_FULL,
+            BatteryManager.BATTERY_STATUS_NOT_CHARGING,
+            BatteryManager.BATTERY_STATUS_DISCHARGING -> false
+            else -> plugged
+        }
         return battery to charging
     }
 
@@ -423,16 +432,20 @@ private fun BatteryGlyph(percent: Int?, charging: Boolean, colors: StatusColors,
     val outline = if (percent == null) colors.muted else if (low) colors.low else colors.fg
     val fill = if (percent == null) null else if (low) colors.low else colors.fg
     if (charging) {
-        Canvas(Modifier.size(if (compact) 26.dp else 28.dp, if (compact) 16.dp else 17.dp)) {
-            val sx = size.width / 28f
-            val sy = size.height / 17f
+        // Content bounds before padding: x 0..29.2, y -3.7..17 (halo r7.7 at 21.5,4). Translate
+        // by (0.4, 3.8) inside a 30×21.5 logical canvas so halo, badge and bolt are fully inside.
+        Canvas(Modifier.size(if (compact) 28.dp else 30.dp, if (compact) 20.dp else 21.5.dp)) {
+            val sx = size.width / 30f
+            val sy = size.height / 21.5f
             scale(sx, sy, pivot = Offset.Zero) {
-                withTransform({ translate(left = 0f, top = 2f) }) {
-                    drawBattery(percent, outline, fill)
+                withTransform({ translate(left = 0.4f, top = 3.8f) }) {
+                    withTransform({ translate(left = 0f, top = 2f) }) {
+                        drawBattery(percent, outline, fill)
+                    }
+                    drawCircle(colors.halo, radius = 7.7f, center = Offset(21.5f, 4.0f))
+                    drawCircle(colors.fg, radius = 5.7f, center = Offset(21.5f, 4.0f))
+                    drawPath(boltPath(), colors.halo)
                 }
-                drawCircle(colors.halo, radius = 7.7f, center = Offset(21.5f, 4.0f))
-                drawCircle(colors.fg, radius = 5.7f, center = Offset(21.5f, 4.0f))
-                drawPath(boltPath(), colors.halo)
             }
         }
     } else {
