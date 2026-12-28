@@ -351,6 +351,11 @@ class Settings(context: Context) {
         get() = prefs.getString("last_media", null)
         set(v) = prefs.edit { putString("last_media", v) }
 
+    /** The navigation app shown on the dashboard's map card when no trip is running. */
+    var homeNavApp: String?
+        get() = prefs.getString("home_nav", null)
+        set(v) = prefs.edit { putString("home_nav", v) }
+
     /** The car launcher's order: app keys (package names, or the built-in apps' ids), first first. */
     var appOrder: List<String>
         get() = prefs.getString("app_order", null)?.split('\n')?.filter { it.isNotBlank() } ?: emptyList()
@@ -365,6 +370,21 @@ class Settings(context: Context) {
     var hiddenApps: Set<String>
         get() = prefs.getStringSet("hidden_apps", emptySet()) ?: emptySet()
         set(v) = prefs.edit { putStringSet("hidden_apps", v) }
+
+    /** Shape mask applied to app icons on the car screen: circle (default), squircle, rounded or square. */
+    var iconShape: String
+        get() = prefs.getString("icon_shape", ICON_SHAPE_CIRCLE) ?: ICON_SHAPE_CIRCLE
+        set(v) = prefs.edit { putString("icon_shape", v) }
+
+    /** Launcher icon pack: standard system icons (default), built-in Ayan/Arcticons, or an installed pack. */
+    var iconPack: String
+        get() = prefs.getString("icon_pack", ICON_PACK_SYSTEM)?.takeIf { it.isNotBlank() } ?: ICON_PACK_SYSTEM
+        set(v) = prefs.edit { putString("icon_pack", v.ifBlank { ICON_PACK_SYSTEM }) }
+
+    /** The custom pack to restore when the user turns the standard-icons switch off. */
+    var lastCustomIconPack: String
+        get() = prefs.getString("icon_pack_custom", ICON_PACK_AYAN)?.takeIf { it.isNotBlank() && it != ICON_PACK_SYSTEM } ?: ICON_PACK_AYAN
+        set(v) = prefs.edit { putString("icon_pack_custom", v.ifBlank { ICON_PACK_AYAN }) }
 
     /** Stable random id sent to head units so they recognise this phone. */
     val instanceId: String
@@ -436,6 +456,13 @@ class Settings(context: Context) {
         const val LAYOUT_STRADA = "strada"
         /** [carLayout]: the Cockpit layout from `CarUI` Frames A/B — a collapsible left dock beside a split map/now-playing dashboard, with a CarPlay-style app grid. */
         const val LAYOUT_COCKPIT = "cockpit"
+        const val ICON_PACK_AYAN = "builtin:ayan"
+        const val ICON_PACK_ARCTICONS = "builtin:arcticons"
+        const val ICON_PACK_SYSTEM = "system"
+        const val ICON_SHAPE_CIRCLE = "circle"
+        const val ICON_SHAPE_SQUIRCLE = "squircle"
+        const val ICON_SHAPE_ROUNDED = "rounded"
+        const val ICON_SHAPE_SQUARE = "square"
         const val WALLPAPER_CUSTOM = "custom"
         /** The user's wallpaper photo, in the app's files. */
         const val WALLPAPER_FILE = "wallpaper.jpg"

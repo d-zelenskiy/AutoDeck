@@ -12,10 +12,8 @@ class AppStateTest {
 
     @Test
     fun homeStates() {
-        assertEquals(HomeState.NEEDS_TAP, homeState(serverRunning = false, carConnected = false))
-        assertEquals(HomeState.NEEDS_TAP, homeState(serverRunning = false, carConnected = true))
-        assertEquals(HomeState.READY, homeState(serverRunning = true, carConnected = false))
-        assertEquals(HomeState.CONNECTED, homeState(serverRunning = true, carConnected = true))
+        assertEquals(HomeState.READY, homeState(carConnected = false))
+        assertEquals(HomeState.CONNECTED, homeState(carConnected = true))
     }
 
     @Test
@@ -29,14 +27,34 @@ class AppStateTest {
 
     @Test
     fun wirelessHomeStates() {
-        assertEquals(HomeState.NEEDS_TAP, homeState(false, false, WirelessPhase.SEARCHING))
-        assertEquals(HomeState.SEARCHING, homeState(true, false, WirelessPhase.SEARCHING))
-        assertEquals(HomeState.SEARCHING, homeState(true, false, WirelessPhase.RECONNECTING))
-        assertEquals(HomeState.CONNECTING, homeState(true, false, WirelessPhase.CONNECTING))
-        assertEquals(HomeState.NOT_FOUND, homeState(true, false, WirelessPhase.NOT_FOUND))
-        assertEquals(HomeState.NOT_FOUND, homeState(true, false, WirelessPhase.FAILED))
-        assertEquals(HomeState.WIFI_OFF, homeState(true, false, WirelessPhase.WIFI_OFF))
-        assertEquals(HomeState.CONNECTED, homeState(true, true, WirelessPhase.IDLE))
+        assertEquals(HomeState.SEARCHING, homeState(false, WirelessPhase.SEARCHING))
+        assertEquals(HomeState.SEARCHING, homeState(false, WirelessPhase.RECONNECTING))
+        assertEquals(HomeState.CONNECTING, homeState(false, WirelessPhase.CONNECTING))
+        assertEquals(HomeState.NOT_FOUND, homeState(false, WirelessPhase.NOT_FOUND))
+        assertEquals(HomeState.NOT_FOUND, homeState(false, WirelessPhase.FAILED))
+        assertEquals(HomeState.WIFI_OFF, homeState(false, WirelessPhase.WIFI_OFF))
+        assertEquals(HomeState.CONNECTED, homeState(true, WirelessPhase.IDLE))
+    }
+
+    @Test
+    fun modesFollowSelectionAndSnapshot() {
+        assertEquals(CarMode.STANDALONE, startingCarMode(standaloneCarApps = true))
+        assertEquals(CarMode.ANDROID_AUTO, startingCarMode(standaloneCarApps = false))
+        assertEquals(CarMode.ANDROID_AUTO, activeCarMode(ConnectionSnapshot()))
+        assertEquals(CarMode.PHONE_SCREEN, activeCarMode(ConnectionSnapshot(mirroring = true)))
+        assertEquals(CarMode.CAR_APPS_DESKTOP, activeCarMode(ConnectionSnapshot(desktop = true)))
+        assertEquals(CarMode.STANDALONE, activeCarMode(ConnectionSnapshot(carApps = true)))
+    }
+
+    @Test
+    fun aaPrepareOnlyForAaMode() {
+        assertFalse(shouldShowAaPrepare(serverRunning = true, carConnected = false, standaloneCarApps = false, activeMode = CarMode.ANDROID_AUTO))
+        assertTrue(shouldShowAaPrepare(serverRunning = false, carConnected = false, standaloneCarApps = false, activeMode = CarMode.ANDROID_AUTO))
+        assertFalse(shouldShowAaPrepare(serverRunning = false, carConnected = false, standaloneCarApps = true, activeMode = CarMode.STANDALONE))
+        assertTrue(shouldShowAaPrepare(serverRunning = false, carConnected = true, standaloneCarApps = true, activeMode = CarMode.ANDROID_AUTO))
+        assertFalse(shouldShowAaPrepare(serverRunning = false, carConnected = true, standaloneCarApps = false, activeMode = CarMode.PHONE_SCREEN))
+        assertFalse(shouldShowAaPrepare(serverRunning = false, carConnected = true, standaloneCarApps = false, activeMode = CarMode.CAR_APPS_DESKTOP))
+        assertFalse(shouldShowAaPrepare(serverRunning = false, carConnected = true, standaloneCarApps = false, activeMode = CarMode.STANDALONE))
     }
 
     @Test

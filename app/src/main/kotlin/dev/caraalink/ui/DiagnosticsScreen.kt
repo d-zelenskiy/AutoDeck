@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -65,7 +64,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
     }
 
     SubScreen(stringResource(R.string.settings_diagnostics), onBack) {
-        Column(Modifier.padding(horizontal = 16.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = LocalDashGutter.current)) {
             Text(
                 stringResource(R.string.diagnostics_intro),
                 style = MaterialTheme.typography.bodyMedium,
@@ -97,12 +96,11 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = { scanToken++ }, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.diagnostics_scan_again))
-            }
-            Spacer(Modifier.height(6.dp))
-            OutlinedButton(
+            Spacer(Modifier.height(12.dp))
+            GlowButton(stringResource(R.string.diagnostics_scan_again), { scanToken++ })
+            Spacer(Modifier.height(10.dp))
+            DashOutlineButton(
+                text = stringResource(R.string.diagnostics_share_logs),
                 onClick = {
                     scope.launch {
                         runCatching {
@@ -111,17 +109,15 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                             .onFailure { Toast.makeText(context, it.toString(), Toast.LENGTH_LONG).show() }
                     }
                 },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(stringResource(R.string.diagnostics_share_logs)) }
-            Spacer(Modifier.height(6.dp))
-            OutlinedButton(
+            )
+            Spacer(Modifier.height(10.dp))
+            DashOutlineButton(
+                text = stringResource(R.string.diagnostics_clear_logs),
                 onClick = {
                     DiagnosticLogger.clearAll(context)
                     scanToken++
                 },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(stringResource(R.string.diagnostics_clear_logs)) }
-            Spacer(Modifier.height(24.dp))
+            )
         }
     }
 }
@@ -147,7 +143,7 @@ private fun DiagCard(title: String, body: String, tone: Tone) {
             .padding(16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, color = Dash.Text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text(title, color = Dash.Text, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 2)
         }
         Spacer(Modifier.height(6.dp))
         Text(body, color = Dash.Muted, style = MaterialTheme.typography.bodyMedium)

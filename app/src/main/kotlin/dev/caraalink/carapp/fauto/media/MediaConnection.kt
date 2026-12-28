@@ -163,7 +163,7 @@ internal class MediaConnection(
             // SecurityException: the app rejected us (caller validation); not worth retrying alone
             Log.w(TAG, "connect ${app.packageName} failed: $e")
             MediaController.releaseFuture(future)
-            fail(context.getString(if (e is SecurityException) R.string.media_error_refused else R.string.media_error_connect, app.label))
+            fail(context.getString(if (e is SecurityException) R.string.media_error_refused else R.string.media_error_connect, app.label), restricted = e is SecurityException)
             return
         }
         if (released) {
@@ -254,8 +254,8 @@ internal class MediaConnection(
         legacyController = null
     }
 
-    private fun fail(message: String) {
-        _status.value = Status.Failed(MediaError(message))
+    private fun fail(message: String, restricted: Boolean = false) {
+        _status.value = Status.Failed(MediaError(message, restricted = restricted))
     }
 
     /** The error for a list that failed without the app saying why. */
@@ -550,9 +550,11 @@ internal class MediaConnection(
 
     private fun errorOf(result: LibraryResult<*>): MediaError {
         val se = result.sessionError
-        val message = se?.message?.takeIf { it.isNotBlank() && it != DEFAULT_SESSION_MESSAGE } ?: errorText(context, result.resultCode, app.label)
+        val code = result.resultCode
+        val message = se?.message?.takeIf { it.isNotBlank() && it != DEFAULT_SESSION_MESSAGE } ?: errorText(context, code, app.label)
         val (label, intent) = errorAction(se?.extras)
-        return MediaError(message, label, intent)
+        val restricted = code == SessionError.ERROR_PERMISSION_DENIED || se?.code == SessionError.ERROR_PERMISSION_DENIED
+        return MediaError(message, label, intent, restricted)
     }
 
     /** Disconnects for good. */

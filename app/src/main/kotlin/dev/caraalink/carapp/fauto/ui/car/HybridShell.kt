@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -226,7 +227,7 @@ private fun readableFill(fill: Color, on: Color): Color {
  *  - the accent is adjusted until the text drawn on it reads (white on the Light theme's teal and
  *    on Sport's and Dusk's red did not).
  */
-private fun HybridPalette.forClassic(): HybridPalette {
+internal fun HybridPalette.forClassic(): HybridPalette {
     val light = text.luminance() < 0.5f
     return copy(
         muted = lerp(muted, text, 0.42f),
@@ -260,6 +261,7 @@ internal fun HybridShell(
     modifier: Modifier = Modifier,
 ) {
     val palette = remember(state.shellStyle, state.night) { paletteFor(state.shellStyle, state.night).forClassic() }
+    val settingsChrome = remember(palette) { classicChrome(palette, 26.dp, 14.dp) }
     // "Dark bar": the rail and the bottom bar keep the dark theme while the page has day colors.
     val darkBars = remember(state.shellStyle) { barPaletteFor(state.shellStyle).forClassic() }
     val barPalette = if (state.darkBar) darkBars else palette
@@ -267,7 +269,12 @@ internal fun HybridShell(
         if (barPalette === palette) content() else MaterialTheme(colorScheme = colorSchemeFor(barPalette), content = content)
     }
     MaterialTheme(colorScheme = colorSchemeFor(palette)) {
-        CompositionLocalProvider(LocalCarDimens provides LocalCarDimens.current.copy(cardRadius = 26.dp, gutter = 14.dp)) {
+        CompositionLocalProvider(
+            LocalCarDimens provides LocalCarDimens.current.copy(cardRadius = 26.dp, gutter = 14.dp),
+            LocalCarSettingsChrome provides settingsChrome,
+            LocalCarSettingsCaps provides ClassicCaps,
+            LocalContentColor provides palette.text,
+        ) {
             Box(Modifier.fillMaxSize().background(palette.bg)) {
                 Row(Modifier.fillMaxSize().then(modifier)) {
                     // The rail follows the "Side bar" setting here too, not just in the Dusk layout.
@@ -284,7 +291,7 @@ internal fun HybridShell(
                                 }
                             }
                             overlay(Modifier.align(Alignment.BottomCenter))
-                            NoticeOverlay(state, actions, Modifier.align(Alignment.TopCenter))
+                            NoticeOverlay(state, actions, Modifier.align(Alignment.TopCenter).padding(top = noticeOverlayTopInset(state)))
                             CallOverlay(state, actions, Modifier.align(Alignment.TopCenter))
                         }
                         bars { HybridBottomBar(state, actions, barPalette) }
@@ -497,12 +504,12 @@ private fun HybridDashboard(state: CarUiState, actions: CarActions, navMap: @Com
         // One Row for both views, the map first in each: toggling changes its width, not its
         // place in the composition, so the live map surface isn't torn down and rebuilt.
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            NavCard(state, actions, navMap, Modifier.weight(if (mapMusic) 1.8f else 1.55f).fillMaxHeight())
+            NavCard(state, actions, navMap, Modifier.weight(if (mapMusic) 1.8f else 1.25f).fillMaxHeight())
             if (mapMusic) {
                 MediaCard(state, actions, compact = false, modifier = Modifier.weight(1f).fillMaxHeight())
             } else {
                 Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    MediaCard(state, actions, compact = false, modifier = Modifier.weight(1.3f).fillMaxWidth())
+                    MediaCard(state, actions, compact = true, modifier = Modifier.weight(1.3f).fillMaxWidth())
                     Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         HybridSuggested(state, actions, palette, Modifier.weight(1f).fillMaxHeight())
                         RecentCard(state, actions, palette, Modifier.weight(1f).fillMaxHeight())
@@ -540,29 +547,41 @@ private fun SegmentChip(label: String, selected: Boolean, palette: HybridPalette
 @Composable
 private fun HybridSuggested(state: CarUiState, actions: CarActions, palette: HybridPalette, modifier: Modifier) {
     val phone = state.apps.firstOrNull { it.kind == CarAppKind.PHONE }
+    val homeQuery = stringResource(R.string.nav_place_home)
+    val workQuery = stringResource(R.string.nav_place_work)
     Card(modifier) {
-        Column(Modifier.fillMaxSize().padding(16.dp)) {
-            Text(stringResource(R.string.dash_suggested), style = MaterialTheme.typography.labelLarge, color = palette.muted, maxLines = 1)
-            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                Shortcut("home", stringResource(R.string.dash_menu_home), palette) { actions.navigateTo("Home") }
-                Shortcut("work", stringResource(R.string.dash_work), palette) { actions.navigateTo("Work") }
-                phone?.let { Shortcut("phone", it.label, palette) { actions.openApp(it) } }
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val innerW = maxWidth - 32.dp
+            val innerH = maxHeight - 32.dp
+            val showPhone = phone != null && innerW >= 240.dp && innerH >= 160.dp
+            val count = if (showPhone) 3 else 2
+            val headerH = 24.dp
+            val rowH = innerH - headerH
+            val columnW = innerW / count
+            val icon = minOf(rowH - 30.dp, columnW - 4.dp).coerceIn(28.dp, 66.dp)
+            Column(Modifier.fillMaxSize().padding(16.dp)) {
+                Text(stringResource(R.string.dash_suggested), style = MaterialTheme.typography.labelMedium, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                    Shortcut("home", stringResource(R.string.nav_place_home), palette, icon, Modifier.weight(1f)) { actions.navigateTo(homeQuery) }
+                    Shortcut("work", stringResource(R.string.dash_work), palette, icon, Modifier.weight(1f)) { actions.navigateTo(workQuery) }
+                    if (showPhone) phone?.let { Shortcut("phone", it.label, palette, icon, Modifier.weight(1f)) { actions.openApp(it) } }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun Shortcut(kind: String, label: String, palette: HybridPalette, onClick: () -> Unit) {
+private fun Shortcut(kind: String, label: String, palette: HybridPalette, iconSize: Dp, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Column(
-        Modifier.clip(RoundedCornerShape(20.dp)).clickable(onClickLabel = label, onClick = onClick).padding(horizontal = 6.dp, vertical = 4.dp),
+        modifier.clip(RoundedCornerShape(20.dp)).clickable(onClickLabel = label, onClick = onClick).padding(horizontal = 2.dp, vertical = 0.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.size(66.dp).clip(CircleShape).background(palette.card2).border(1.dp, palette.line, CircleShape), contentAlignment = Alignment.Center) {
-            HybridIcon(kind, if (palette.text.luminance() < 0.5f) palette.accent else lerp(palette.accent, Color.White, 0.25f), 28.dp)
+        Box(Modifier.size(iconSize).clip(CircleShape).background(palette.card2).border(1.dp, palette.line, CircleShape), contentAlignment = Alignment.Center) {
+            HybridIcon(kind, if (palette.text.luminance() < 0.5f) palette.accent else lerp(palette.accent, Color.White, 0.25f), (iconSize.value * 0.42f).dp)
         }
-        Spacer(Modifier.height(6.dp))
-        Text(label, style = MaterialTheme.typography.labelMedium, color = palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(4.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium, color = palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 
@@ -571,23 +590,26 @@ private fun Shortcut(kind: String, label: String, palette: HybridPalette, onClic
 private fun RecentCard(state: CarUiState, actions: CarActions, palette: HybridPalette, modifier: Modifier) {
     val recent = state.history.take(2)
     Card(modifier, onClick = { state.apps.firstOrNull { it.kind == CarAppKind.NOTIFICATIONS }?.let(actions::openApp) }) {
-        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.dash_messages), style = MaterialTheme.typography.labelLarge, color = palette.muted, maxLines = 1, modifier = Modifier.weight(1f))
-                if (state.unseen > 0) {
-                    Box(Modifier.clip(CircleShape).background(palette.warn).padding(horizontal = 12.dp, vertical = 1.dp)) {
-                        Text("${state.unseen}", style = MaterialTheme.typography.labelMedium, color = Color(0xFF1A1200))
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val lines = if (maxHeight < 165.dp) 1 else 2
+            Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(if (lines == 1) 4.dp else 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.dash_messages), style = MaterialTheme.typography.labelMedium, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    if (state.unseen > 0) {
+                        Box(Modifier.clip(CircleShape).background(palette.warn).padding(horizontal = 12.dp, vertical = 1.dp)) {
+                            Text("${state.unseen}", style = MaterialTheme.typography.labelMedium, color = Color(0xFF1A1200))
+                        }
                     }
                 }
-            }
-            if (recent.isEmpty()) {
-                Text(stringResource(R.string.dash_no_messages), style = MaterialTheme.typography.bodyMedium, color = palette.muted)
-            } else {
-                recent.forEach { n ->
-                    Text(
-                        "${n.title}: ${if (state.drivingRestricted && n.message) stringResource(dev.caraalink.R.string.notif_new_message_placeholder) else n.text}",
-                        style = MaterialTheme.typography.bodyMedium, color = palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
+                if (recent.isEmpty()) {
+                    Text(stringResource(R.string.dash_no_messages), style = MaterialTheme.typography.bodySmall, color = palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                } else {
+                    recent.take(lines).forEach { n ->
+                        Text(
+                            "${n.title}: ${if (state.drivingRestricted && n.message) stringResource(dev.caraalink.R.string.notif_new_message_placeholder) else n.text}",
+                            style = MaterialTheme.typography.bodyMedium, color = palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
@@ -614,6 +636,21 @@ internal fun greeting(): String {
  */
 @Composable
 internal fun HybridIcon(kind: String, tint: Color, sizeDp: Dp) {
+    val glyph = when (kind) {
+        "home" -> "home"
+        "nav" -> "navigate"
+        "media" -> "music"
+        "phone" -> "phone"
+        "chat" -> "chat"
+        "apps" -> "apps"
+        "bell" -> "notifications"
+        "work" -> "briefcase"
+        else -> null
+    }
+    if (glyph != null) {
+        CarGlyph(glyph, null, tint, Modifier.size(sizeDp))
+        return
+    }
     val strokePx = with(LocalDensity.current) { 1.8.dp.toPx() }
     // Parsed once per icon, not on every draw pass: these sit in the always-visible rail and bar.
     val parsed = remember { HashMap<String, androidx.compose.ui.graphics.Path>() }

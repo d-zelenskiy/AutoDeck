@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.provider.Settings
-import androidx.core.graphics.drawable.toBitmap
 
 /** A voice assistant the steering-wheel voice button can open. */
 data class AssistantApp(
@@ -74,7 +73,7 @@ object Assistants {
                 val pkg = ri.activityInfo.packageName
                 if (pkg in result || pkg == context.packageName) continue
                 val appInfo = ri.activityInfo.applicationInfo
-                val icon = runCatching { appInfo.loadIcon(pm).toBitmap(iconSizePx, iconSizePx) }.getOrNull()
+                val icon = dev.caraalink.carapp.AppIcons.load(context, appInfo.packageName, iconSizePx)
                 result[pkg] = AssistantApp(pkg, appInfo.loadLabel(pm).toString(), icon, hasCarApp = false)
             }
         }

@@ -69,11 +69,15 @@ The VoltAgent `awesome-claude-code-subagents` collection is installed locally fo
 
 Use them by asking the primary agent to run a compatible subagent, e.g. `code-reviewer`, `frontend-developer`, `backend-developer`, `ui-designer`, `debugger`, `test-automator`, `android-*`/`kotlin-*` specialists where present. Subagents can be launched in the background and in parallel: the primary agent keeps working on other tasks and receives each subagent's result when it finishes. Read-only/reviewer agents keep their original tool restrictions via OpenCode permissions.
 
-**Project rule: always involve subagents.** Every non-trivial task — code review, bug fix, feature, refactor, release/diagnostic investigation — must launch compatible subagents (e.g. `code-reviewer` / `kotlin-specialist` for changes, `debugger` for investigations) in the background/parallel, verify their findings against the code, and report/apply the fixes. Do not complete such work as the primary agent alone.
+**Project rule: ALWAYS use subagents for work — including small edits.** The primary agent is the coordinator, not the implementer: it talks to the user, plans, dispatches subagents, verifies their results against the code, and reports.
+- **Any code change** — feature, bug fix, refactor, one-line fix, resource/string edit, release or diagnostic investigation — MUST be delegated to an implementation subagent (e.g. `kotlin-specialist` for Android/Kotlin, `debugger` for investigations, `test-automator` for tests) in the background/parallel. Do not edit production code or resources directly from the primary agent.
+- **Any UX/design decision or screen redesign** MUST first go through `ui-designer` (or another design subagent); the primary agent must not invent UX on its own.
+- **Any change/review/investigation** MUST also involve read-only subagents (`code-reviewer`, `security-auditor`, `debugger`, etc.) as appropriate, and the primary agent must check their findings against the code and report/apply fixes.
+- If subagents are not available or a task cannot be delegated, say so explicitly before acting; never silently work alone.
 
 ## Conventions
 
-- All user-facing strings are in `app/src/main/res/values*/strings.xml` (en, ru, ar).
+- All user-facing strings are in `app/src/main/res/values*/strings.xml` (en, ru; Arabic language support was removed).
 - Keep changes consistent with existing style; do not commit build outputs, APKs, logs, keystore files or local properties.
 - Never commit without explicit permission in a task request.
 - Release workflows use JDK 21 and publish under `d-zelenskiy/AutoDeck`; main release tags `v<version>`, alpha pre-releases `v<version>-alpha.<run_number>` from branch `alpha`.

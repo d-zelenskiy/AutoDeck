@@ -38,6 +38,9 @@ interface MediaHub {
     /** Media apps installed on the phone; refreshed on package changes. */
     val apps: StateFlow<List<MediaApp>>
 
+    /** Media apps that declare car support; other media browsers (e.g. A2DP) aren't car apps. */
+    val carApps: StateFlow<List<MediaApp>> get() = apps
+
     /** The current playback, from the connected app or any active media session. */
     val playback: StateFlow<PlaybackInfo?>
 
@@ -59,10 +62,15 @@ interface MediaHub {
     fun previous()
     fun pause()
 
+    /** Pauses every playing source; called when the car screen or session ends. */
+    fun pauseAll() {
+        pause()
+    }
+
     /** Full-screen UI for an app: browse tree (list/grid per content style), search, now playing. */
     @Composable
     fun Screen(app: MediaApp, driving: Boolean, modifier: Modifier)
 
-    /** Disconnects everything. */
+    /** Pauses anything still playing and disconnects everything. */
     fun release()
 }

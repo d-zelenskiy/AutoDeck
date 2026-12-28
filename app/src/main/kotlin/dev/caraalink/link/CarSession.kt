@@ -10,6 +10,7 @@ import dev.caraalink.connection.ConnectionPhase
 import dev.caraalink.connection.ConnectionStateHolder
 
 import dev.caraalink.diagnostics.DiagnosticLogger
+import dev.caraalink.media.PlaybackStopper
 import dev.caraalink.settings.AppSettings
 import dev.caraalink.usb.UsbAccessoryConnection
 import dev.caraalink.video.CarDisplay
@@ -44,14 +45,26 @@ class CarSession(
     private val features = CarFeatures(context)
     private val display = CarDisplay(context, onOpenAa = { openAndroidAuto() }, onMirror = { askForMirror() }, onDesktop = { startDesktop() }, onCarApps = { startCarApps() })
 
+    /** True when this session's end leaves Android Auto (and its media) alive for the next link. */
+    val handsOverAndroidAuto: Boolean get() = keepAndroidAuto
+
+    /** Ends the AA session for good and silences whatever media was playing (leaving AA / closing the link). */
+    private fun stopAaAndMedia() {
+        dev.caraalink.aa.AaSessionProbe.active?.stop()
+        PlaybackStopper.pauseActiveMedia(context)
+    }
+
     /** The driver left Android Auto on purpose; stay on Closed until they tap to reopen. */
     private fun closeAa() {
         aaWatchdog.removeCallbacksAndMessages(null)
-        dev.caraalink.aa.AaSessionProbe.active?.stop()
+        stopAaAndMedia()
         display.showStatus(CarScreen.CLOSED)
     }
 
     @Volatile private var released = false
+    /** True once release() stopped Android Auto and paused media for good (false for handover releases). */
+    @Volatile var silencedMediaOnRelease: Boolean = false
+        private set
 
     private val frameLock = Any()
     @Volatile private var dataStream: MirrorStream? = null
@@ -130,13 +143,30 @@ class CarSession(
         release()
     }
 
+    /**
+     * Physical USB unplug on a cable→wireless auto-switch: tear the cable transport down but keep the
+     * running Android Auto session (and its media) alive for the wireless link to attach to, matching
+     * the wireless→cable handover semantics.
+     */
+    fun stopForHandover() {
+        stopSilently = true
+        runCatching { transport?.stop("unplugged") }
+        release(forceHandover = true)
+    }
+
     /** @return false when this session was already released (so callers must not emit end/error). */
-    private fun release(): Boolean {
+    private fun release(forceHandover: Boolean = false): Boolean {
+        val keepAa = keepsAndroidAutoOnRelease(keepAndroidAuto, forceHandover)
         synchronized(releaseLock) {
             if (released) return false
             released = true
             // Closing an Android Auto connection mid-handshake wedges its server ("Already connected" later).
-            if (!keepAndroidAuto) dev.caraalink.aa.AaSessionProbe.active?.stop()
+            if (!keepAa) dev.caraalink.aa.AaSessionProbe.active?.stop()
+        }
+        // Handover leaves AA playing for the next link; a real end silences media too.
+        if (!keepAa) {
+            PlaybackStopper.pauseActiveMedia(context)
+            silencedMediaOnRelease = true
         }
         ConnectionStateHolder.update { it.copy(mirroring = false, desktop = false, carApps = false) }
         watchdog.removeCallbacks(statsTicker)
@@ -485,6 +515,7 @@ class CarSession(
                     // Session ended on its own (AA's Exit sends SHUTDOWN_REQUEST); don't leave a frozen frame up.
                     logger.log("AA watchdog: session ended on its own -- showing Closed")
                     watchdogRestartStreak = 0
+                    PlaybackStopper.pauseActiveMedia(context)
                     display.showStatus(CarScreen.CLOSED)
                 } else {
                     val staleMs = System.currentTimeMillis() - probe.lastVideoFrameAt
@@ -589,7 +620,7 @@ class CarSession(
                         if (mode == dev.caraalink.video.CarDisplay.Mode.STATUS &&
                             dev.caraalink.aa.AaSessionProbe.active === myProbe
                         ) {
-                            myProbe?.stop()
+                            stopAaAndMedia()
                         } else if (mode != dev.caraalink.video.CarDisplay.Mode.AA) {
                             logger.log("AA kept in the background while $mode is on the car")
                             myProbe?.attachVideoSink { _, _ -> }
@@ -759,7 +790,11 @@ class CarSession(
             if (!wasMirroring && display.screen != CarScreen.MIRROR_ASK) return@post
             logger.log("mirror: stopped (openAa=$openAa)")
             ConnectionStateHolder.update { it.copy(mirroring = false, carApps = false) }
-            if (openAa) openAndroidAuto() else display.showStatus(CarScreen.CLOSED)
+            if (openAa) openAndroidAuto() else {
+                // Closed ends any AA session kept in the background while mirroring.
+                stopAaAndMedia()
+                display.showStatus(CarScreen.CLOSED)
+            }
         }
     }
 
@@ -880,7 +915,7 @@ class CarSession(
             pollThread = null
             AndroidAutoServer.cancelNeedsTap(context)
             // Standalone mode must not keep a gearhead session alive in the background.
-            dev.caraalink.aa.AaSessionProbe.active?.stop()
+            stopAaAndMedia()
             ConnectionStateHolder.update { it.copy(carApps = true, desktop = false, mirroring = false) }
             display.showCarApps(onExit = {
                 if (released) Unit else stopCarApps(openAa = false)
@@ -896,7 +931,10 @@ class CarSession(
             ConnectionStateHolder.update { it.copy(carApps = false) }
             if (!active) return@post
             logger.log("car apps host: stopped (openAa=$openAa)")
-            if (openAa) openAndroidAuto() else display.showStatus(CarScreen.CLOSED)
+            if (openAa) openAndroidAuto() else {
+                stopAaAndMedia()
+                display.showStatus(CarScreen.CLOSED)
+            }
         }
     }
 
@@ -908,7 +946,25 @@ class CarSession(
             if (!active && display.screen != CarScreen.DESKTOP_SETUP && display.screen != CarScreen.DESKTOP_FAILED) return@post
             logger.log("car apps: stopped (openAa=$openAa)")
             ConnectionStateHolder.update { it.copy(desktop = false, carApps = false) }
-            if (openAa) openAndroidAuto() else display.showStatus(CarScreen.CLOSED)
+            if (openAa) openAndroidAuto() else {
+                // Closed ends the background AA session started with the desktop, and its media.
+                stopAaAndMedia()
+                display.showStatus(CarScreen.CLOSED)
+            }
+        }
+    }
+
+    /** Phone Home mode sheet: switch the car to Android Auto from any other mode or status screen. */
+    fun openAndroidAutoFromUser() {
+        main.post {
+            if (released) return@post
+            when (display.mode) {
+                CarDisplay.Mode.MIRROR -> stopMirror(openAa = true)
+                CarDisplay.Mode.DESKTOP -> stopDesktop(openAa = true)
+                CarDisplay.Mode.CARAPPS -> stopCarApps(openAa = true)
+                CarDisplay.Mode.AA -> showAaSurface(evenIfAway = true)
+                CarDisplay.Mode.STATUS -> openAndroidAuto()
+            }
         }
     }
 
@@ -1072,6 +1128,10 @@ class CarSession(
         private const val MAX_AA_SERVER_RESTARTS = 1
 
         private const val LOST_SERVER_MS = 30_000L
+
+        /** A wireless session (or an explicit handover stop) keeps Android Auto/media alive for the next link. */
+        internal fun keepsAndroidAutoOnRelease(configuredHandover: Boolean, forceHandover: Boolean): Boolean =
+            configuredHandover || forceHandover
 
         /** Automatic reopens (restarts, retries, polls) must not undo an unplug or a deliberate exit. */
         internal fun mayAutoOpenAa(released: Boolean, screen: CarScreen): Boolean =

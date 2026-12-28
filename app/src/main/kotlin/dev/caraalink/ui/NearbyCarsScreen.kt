@@ -103,7 +103,7 @@ fun NearbyCarsScreen(onBack: () -> Unit, onConnecting: () -> Unit) {
     }
 
     SubScreen(stringResource(R.string.nearby_title), onBack) {
-        Column(Modifier.padding(horizontal = 16.dp)) {
+        Column(Modifier.padding(horizontal = LocalDashGutter.current)) {
             when {
                 !granted -> NoticeCard(
                     title = stringResource(R.string.nearby_permission_title),

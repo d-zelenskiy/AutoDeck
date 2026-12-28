@@ -64,6 +64,10 @@ class Conversation(
  * `android.service.notification.NotificationListenerService` intent filter.
  */
 class CarNotificationListener : NotificationListenerService() {
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(dev.caraalink.settings.AppLocale.wrap(newBase))
+    }
     private var tts: TextToSpeech? = null
     /** The newest message seen per notification key (bounded), so re-posts aren't shown again. */
     private val forwarded = object : LinkedHashMap<String, Conversation.Line>() {
@@ -87,7 +91,14 @@ class CarNotificationListener : NotificationListenerService() {
     }
 
     override fun onDestroy() {
-        tts?.shutdown()
+        stopSpeaking()
+        synchronized(speechLock) {
+            engineGeneration++
+            runCatching { tts?.shutdown() }
+            tts = null
+            ttsReady = false
+            speechQueue.clear()
+        }
         instance = null
         super.onDestroy()
     }
@@ -156,6 +167,11 @@ class CarNotificationListener : NotificationListenerService() {
 
     fun readAloud(c: Conversation) = speak(c.spoken())
 
+    /** Marks a seeded conversation's latest line as already forwarded, so a repost isn't shown twice. */
+    fun markSeen(c: Conversation) {
+        c.messages.lastOrNull()?.let { forwarded[c.key] = it }
+    }
+
     /** The newest guidance notification still showing, if any. */
     private fun refreshGuidance() {
         _guidance.value = runCatching { activeNotifications }.getOrNull().orEmpty()
@@ -176,7 +192,10 @@ class CarNotificationListener : NotificationListenerService() {
     private fun parse(sbn: StatusBarNotification): Conversation? {
         val n = sbn.notification
         if (sbn.packageName == packageName) return null
-        if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return null
+        if (n.flags and (Notification.FLAG_GROUP_SUMMARY or Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE) != 0) return null
+        // Persistent/service/navigation/transport notifications are not conversations; some apps
+        // (e.g. maps) attach MessagingStyle-like extras to them (e.g. "Connected to car").
+        if (n.category in NON_MESSAGE_CATEGORIES) return null
         val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n) ?: return null
         val lines = style.messages.mapNotNull { m ->
             val text = m.text?.toString() ?: return@mapNotNull null
@@ -219,16 +238,58 @@ class CarNotificationListener : NotificationListenerService() {
         icon.loadDrawable(this)?.toBitmap(96, 96)
     }.getOrNull()
 
+    private val speechLock = Any()
+    /** Guards engine creation; bumped on destroy so a late init callback can't touch a torn-down engine. */
+    private var engineGeneration = 0
+    private var ttsReady = false
+    /** Texts requested while the engine was still initializing. */
+    private val speechQueue = mutableListOf<String>()
+
+    /** Stops any message currently being read aloud and drops speech queued before the TTS init finished. */
+    fun stopSpeaking() {
+        synchronized(speechLock) {
+            speechQueue.clear()
+            runCatching { tts?.stop() }
+        }
+    }
+
     /** Speaks with the media usage, so it reaches the car along with the music. */
     private fun speak(text: String) {
-        val t = tts
-        if (t != null) { t.speak(text, TextToSpeech.QUEUE_ADD, Bundle(), null); return }
-        tts = TextToSpeech(this) { status ->
-            if (status != TextToSpeech.SUCCESS) { Log.w(TAG, "no text-to-speech"); return@TextToSpeech }
-            tts?.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            tts?.language = Locale.getDefault()
-            tts?.speak(text, TextToSpeech.QUEUE_ADD, Bundle(), null)
+        synchronized(speechLock) {
+            val existing = tts
+            if (existing != null) {
+                if (ttsReady) {
+                    runCatching { existing.speak(text, TextToSpeech.QUEUE_ADD, Bundle(), null) }
+                } else {
+                    // Engine still initializing: queue so it speaks once ready (unless stopSpeaking clears it).
+                    speechQueue.add(text)
+                }
+                return
+            }
+            speechQueue.add(text)
+            val gen = ++engineGeneration
+            tts = TextToSpeech(this) { status ->
+                synchronized(speechLock) {
+                    if (gen != engineGeneration) return@TextToSpeech
+                    if (status != TextToSpeech.SUCCESS) {
+                        Log.w(TAG, "no text-to-speech")
+                        tts = null
+                        ttsReady = false
+                        speechQueue.clear()
+                        return@TextToSpeech
+                    }
+                    ttsReady = true
+                    val engine = tts ?: return@TextToSpeech
+                    val queued = speechQueue.toList()
+                    speechQueue.clear()
+                    runCatching {
+                        engine.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                        engine.language = Locale.getDefault()
+                        for (line in queued) engine.speak(line, TextToSpeech.QUEUE_ADD, Bundle(), null)
+                    }
+                }
+            }
         }
     }
 
@@ -246,6 +307,14 @@ class CarNotificationListener : NotificationListenerService() {
 
     companion object {
         private const val TAG = "AutoDeckNotify"
+        private val NON_MESSAGE_CATEGORIES = setOf(
+            Notification.CATEGORY_NAVIGATION,
+            Notification.CATEGORY_SERVICE,
+            Notification.CATEGORY_PROGRESS,
+            Notification.CATEGORY_TRANSPORT,
+            Notification.CATEGORY_CALL,
+            Notification.CATEGORY_EVENT,
+        )
         @Volatile var instance: CarNotificationListener? = null
             private set
 

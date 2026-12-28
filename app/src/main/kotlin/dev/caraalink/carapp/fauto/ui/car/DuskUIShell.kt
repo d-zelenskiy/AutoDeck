@@ -29,11 +29,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.KeyboardDoubleArrowLeft
+import androidx.compose.material.icons.rounded.KeyboardDoubleArrowRight
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -81,13 +84,20 @@ internal fun DuskUIShell(
     overlay: @Composable (Modifier) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val palette = paletteFor(state.shellStyle, state.night)
+    // forClassic() lifts muted text and darkens bright accents until white text on them reads.
+    val palette = paletteFor(state.shellStyle, state.night).forClassic()
+    val settingsChrome = duskChrome(palette, 24.dp, 10.dp)
     // "Dark bar": the rail keeps the dark theme while the page has day colors.
-    val railPalette = if (state.darkBar) barPaletteFor(state.shellStyle) else palette
+    val railPalette = if (state.darkBar) barPaletteFor(state.shellStyle).forClassic() else palette
     val onRight = state.railOnRight
     var railVisible by remember(state.railAutoHide) { mutableStateOf(!state.railAutoHide) }
     MaterialTheme(colorScheme = colorSchemeFor(palette)) {
-        CompositionLocalProvider(LocalCarDimens provides LocalCarDimens.current.copy(cardRadius = 24.dp, gutter = 10.dp)) {
+        CompositionLocalProvider(
+            LocalCarDimens provides LocalCarDimens.current.copy(cardRadius = 24.dp, gutter = 10.dp),
+            LocalCarSettingsChrome provides settingsChrome,
+            LocalCarSettingsCaps provides DuskCaps,
+            LocalContentColor provides palette.text,
+        ) {
             Box(Modifier.fillMaxSize().background(palette.bg).padding(10.dp).then(modifier)) {
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     val rail: @Composable () -> Unit = {
@@ -127,7 +137,7 @@ internal fun DuskUIShell(
                                 if (showMiniPlayer && !dockOnMap) DuskMiniPlayerBar(state, actions, palette, Modifier.align(Alignment.CenterHorizontally))
                             }
                             overlay(Modifier.align(Alignment.BottomCenter))
-                            NoticeOverlay(state, actions, Modifier.align(Alignment.TopCenter))
+                            NoticeOverlay(state, actions, Modifier.align(Alignment.TopCenter).padding(top = noticeOverlayTopInset(state)))
                             CallOverlay(state, actions, Modifier.align(Alignment.TopCenter))
                             if (!railVisible) {
                                 val handleAlign = if (onRight) Alignment.CenterEnd else Alignment.CenterStart
@@ -157,19 +167,21 @@ private fun DuskRail(state: CarUiState, actions: CarActions, palette: HybridPale
     val phone = state.apps.firstOrNull { it.kind == CarAppKind.PHONE }
     val notif = state.apps.firstOrNull { it.kind == CarAppKind.NOTIFICATIONS }
     fun on(app: CarAppEntry?) = app != null && state.screen == CarScreen.App(app.id)
-    val chevron = if (state.railOnRight) Icons.AutoMirrored.Rounded.KeyboardArrowRight else Icons.AutoMirrored.Rounded.KeyboardArrowLeft
+    val collapseGlyph = if (state.railOnRight) Icons.Rounded.KeyboardDoubleArrowRight else Icons.Rounded.KeyboardDoubleArrowLeft
     Column(
         Modifier.fillMaxHeight().width(88.dp).clip(RoundedCornerShape(26.dp))
             .background(palette.card.copy(alpha = 0.55f)).border(1.dp, palette.line, RoundedCornerShape(26.dp))
             .padding(vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // The whole top of the rail collapses it, not just the 20 dp chevron: a small target is a
-        // long look away from the road.
+        // Ghost collapse control (1dp line, transparent fill) so it never reads as a second Back
+        // button, while still giving the whole 52dp square as a touch target.
+        val collapseShape = RoundedCornerShape(14.dp)
         Box(
-            Modifier.size(width = 72.dp, height = 52.dp).clip(RoundedCornerShape(16.dp)).background(palette.card2).clickable(onClick = onCollapse),
+            Modifier.size(52.dp).clip(collapseShape).border(1.dp, palette.line, collapseShape)
+                .carFocusHighlight(collapseShape).clickable(onClick = onCollapse),
             contentAlignment = Alignment.Center,
-        ) { Icon(chevron, stringResource(R.string.dash_hide_rail), tint = palette.muted, modifier = Modifier.size(26.dp)) }
+        ) { Icon(collapseGlyph, stringResource(R.string.dash_hide_rail), tint = palette.muted, modifier = Modifier.size(24.dp)) }
         // The tabs share whatever height the screen has: as large as 72 dp each on a tall screen,
         // never below 48 dp on a short one (they would be cut off, not squeezed, otherwise).
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -248,7 +260,7 @@ private fun DuskMiniPlayerBar(state: CarUiState, actions: CarActions, palette: H
     // enough to read over any map tile.
     val shape = RoundedCornerShape(24.dp)
     Row(
-        modifier.then(if (docked) Modifier.fillMaxWidth().height(mapDockHeight(LocalCarDimens.current.touchTarget)) else Modifier.fillMaxWidth(0.86f).height(64.dp))
+        modifier.then(if (docked) Modifier.fillMaxWidth().height(mapDockHeight(LocalCarDimens.current.touchTarget)) else Modifier.fillMaxWidth(0.86f).height(mapDockHeight(LocalCarDimens.current.touchTarget)))
             .clip(shape)
             .background(palette.card.copy(alpha = if (docked) 0.97f else 0.92f)).border(1.dp, palette.line, shape)
             .clickable { media?.let(actions::openApp) }.padding(horizontal = 14.dp),
@@ -375,11 +387,11 @@ internal fun DuskLauncher(state: CarUiState, actions: CarActions, palette: Hybri
                 Modifier.clip(RoundedCornerShape(24.dp)).clickable { actions.openApp(app) }.padding(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                val tileShape = RoundedCornerShape(28.dp)
+                val tileShape = dev.caraalink.carapp.fauto.ui.theme.LocalCarIconShape.current
                 Box(
-                    Modifier.size(96.dp).clip(tileShape).background(palette.card2).border(2.dp, palette.line, tileShape),
+                    Modifier.size(96.dp).clip(tileShape).background(palette.card2).border(1.dp, palette.line, tileShape),
                     contentAlignment = Alignment.Center,
-                ) { AppIcon(app, 80) }
+                ) { AppIcon(app, 96) }
                 Spacer(Modifier.height(10.dp))
                 Text(app.label, style = MaterialTheme.typography.labelLarge, color = palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

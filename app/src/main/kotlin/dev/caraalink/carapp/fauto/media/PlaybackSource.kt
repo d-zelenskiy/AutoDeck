@@ -21,6 +21,9 @@ internal interface PlaybackSource {
     fun previous()
     fun seekTo(positionMs: Long)
     fun skipTo(entry: QueueEntry)
+
+    /** Ask the app to play something from a search query (e.g. a radio wave). No-op when unsupported. */
+    fun playFromSearch(query: String) {}
 }
 
 /** Everything the now-playing view shows for one source. */
@@ -49,7 +52,13 @@ internal data class IconRef(val packageName: String?, val resId: Int, val uri: U
 internal data class QueueEntry(val id: Long, val title: String, val subtitle: String, val current: Boolean)
 
 /** An error to show in a card, with the app's optional fix-it action (e.g. "Sign in"). */
-internal data class MediaError(val message: String, val actionLabel: String? = null, val action: PendingIntent? = null)
+internal data class MediaError(
+    val message: String,
+    val actionLabel: String? = null,
+    val action: PendingIntent? = null,
+    /** The app refuses browsing/connecting for third-party hosts (permission/allow-list check). */
+    val restricted: Boolean = false,
+)
 
 internal fun SourceState.candidate(source: PlaybackSource) = SourceCandidate(
     key = source.key,
@@ -58,3 +67,13 @@ internal fun SourceState.candidate(source: PlaybackSource) = SourceCandidate(
     playing = info?.playing == true,
     hasMedia = info != null,
 )
+
+/** True while the source is playing or has play requested (buffering/connecting): disconnect pauses it. */
+internal fun SourceState.isPlayingNow(): Boolean = info?.playing == true || showPause
+
+/** Distinct playing sources to pause when the car screen/session ends (each source paused once). */
+internal fun pauseTargets(sources: List<PlaybackSource>): List<PlaybackSource> =
+    sources.asSequence()
+        .filter { it.state.value.isPlayingNow() }
+        .distinctBy { it.key }
+        .toList()

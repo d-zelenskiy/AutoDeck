@@ -167,7 +167,13 @@ internal fun sendAction(action: PendingIntent) {
 
 /** Centered spinner or message for empty states. */
 @Composable
-internal fun Placeholder(text: String, loading: Boolean, modifier: Modifier = Modifier, icon: ImageVector? = null) {
+internal fun Placeholder(
+    text: String,
+    loading: Boolean,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    action: (@Composable () -> Unit)? = null,
+) {
     Column(modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center) {
         when {
@@ -176,6 +182,10 @@ internal fun Placeholder(text: String, loading: Boolean, modifier: Modifier = Mo
         }
         Spacer(Modifier.height(20.dp))
         Text(text, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (action != null) {
+            Spacer(Modifier.height(20.dp))
+            action()
+        }
     }
 }
 

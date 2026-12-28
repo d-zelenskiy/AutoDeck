@@ -66,4 +66,12 @@ class LinkPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun `session release counts as silenced only when it did not hand over Android Auto`() {
+        assertTrue(UsbLinkForegroundService.sessionReleaseSilencedMedia(handsOverAndroidAuto = false, silencedOnRelease = true))
+        assertFalse(UsbLinkForegroundService.sessionReleaseSilencedMedia(handsOverAndroidAuto = true, silencedOnRelease = false))
+        assertFalse(UsbLinkForegroundService.sessionReleaseSilencedMedia(handsOverAndroidAuto = true, silencedOnRelease = true))
+        assertFalse(UsbLinkForegroundService.sessionReleaseSilencedMedia(handsOverAndroidAuto = false, silencedOnRelease = false))
+    }
 }

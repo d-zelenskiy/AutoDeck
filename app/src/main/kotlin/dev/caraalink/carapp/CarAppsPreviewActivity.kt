@@ -1,6 +1,8 @@
 package dev.caraalink.carapp
 
+import android.content.pm.ActivityInfo
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
@@ -11,6 +13,8 @@ import dev.caraalink.carapp.fauto.Settings
 import dev.caraalink.carapp.fauto.host.CarRuntime
 import dev.caraalink.carapp.fauto.media.MediaHub
 import dev.caraalink.carapp.fauto.ui.car.CarScreen
+import dev.caraalink.ui.AutoPermissionPrompt
+import dev.caraalink.carapp.fauto.ui.theme.PhoneTheme
 import dev.caraalink.ui.applyImmersiveFullscreen
 
 /**
@@ -26,6 +30,8 @@ class CarAppsPreviewActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         applyImmersiveFullscreen(window)
         runtime = CarRuntime(
             context = this,
@@ -37,13 +43,27 @@ class CarAppsPreviewActivity : ComponentActivity() {
             phoneScreenAllowed = false,
         )
         val dm = resources.displayMetrics
-        runtime.screenWidthDp = (dm.widthPixels / dm.density).toInt()
-        runtime.screenHeightDp = (dm.heightPixels / dm.density).toInt()
-        runtime.densityDpi = dm.densityDpi
+        runtime.screenWidthDp = CAR_PREVIEW_WIDTH_DP.toInt()
+        runtime.screenHeightDp = CAR_PREVIEW_HEIGHT_DP.toInt()
+        // Match the density CarPreviewCanvas renders with, so hosted Car App Library apps and map
+        // surfaces get the same scale as the surrounding car UI.
+        val wDp = dm.widthPixels / dm.density
+        val hDp = dm.heightPixels / dm.density
+        val previewScale = minOf(maxOf(wDp, hDp) / CAR_PREVIEW_WIDTH_DP, minOf(wDp, hDp) / CAR_PREVIEW_HEIGHT_DP)
+            .takeIf { it.isFinite() && it > 0f } ?: 1f
+        runtime.densityDpi = (dm.densityDpi * previewScale).toInt().coerceAtLeast(120)
         runtime.carNightMode((resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES)
         runtime.exitToCar = { finish() }
         runtime.start()
-        setContent { runtime.Root(Modifier.fillMaxSize()) }
+        setContent {
+            PhoneTheme(dark = true) {
+                AutoPermissionPrompt {
+                    CarPreviewCanvas {
+                        runtime.Root(Modifier.fillMaxSize())
+                    }
+                }
+            }
+        }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (runtime.ui.screen == CarScreen.Dashboard && runtime.ui.assistantAppId == null) finish() else runtime.back()

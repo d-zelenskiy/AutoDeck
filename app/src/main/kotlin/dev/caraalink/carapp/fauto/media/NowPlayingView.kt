@@ -96,16 +96,19 @@ internal fun NowPlayingView(hub: DefaultMediaHub, source: PlaybackSource, state:
         }
         BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 12.dp)) {
             val portrait = maxHeight > maxWidth
+            // In a short car shell (Strada leaves ~260 dp under its top bar) shrink the details block
+            // so the title, artist and progress fit beside the artwork instead of being clipped.
+            val compact = !portrait && maxHeight < 330.dp
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (portrait) {
                     ArtBox(info.art, Icons.Rounded.MusicNote, Modifier.weight(1f, fill = false).sizeIn(maxWidth = 420.dp).aspectRatio(1f), RoundedCornerShape(28.dp))
                     Spacer(Modifier.height(20.dp))
-                    Column(Modifier.fillMaxWidth()) { Details(state, info, source) }
+                    Column(Modifier.fillMaxWidth()) { Details(state, info, source, compact = false) }
                 } else {
                     Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        ArtBox(info.art, Icons.Rounded.MusicNote, Modifier.fillMaxHeight().aspectRatio(1f), RoundedCornerShape(28.dp))
-                        Spacer(Modifier.width(28.dp))
-                        Column(Modifier.weight(1f)) { Details(state, info, source) }
+                        ArtBox(info.art, Icons.Rounded.MusicNote, Modifier.fillMaxHeight().aspectRatio(1f), RoundedCornerShape(if (compact) 20.dp else 28.dp))
+                        Spacer(Modifier.width(if (compact) 20.dp else 28.dp))
+                        Column(Modifier.weight(1f)) { Details(state, info, source, compact) }
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -116,22 +119,22 @@ internal fun NowPlayingView(hub: DefaultMediaHub, source: PlaybackSource, state:
 }
 
 @Composable
-private fun Details(state: SourceState, info: PlaybackInfo, source: PlaybackSource) {
+private fun Details(state: SourceState, info: PlaybackInfo, source: PlaybackSource, compact: Boolean = false) {
     state.error?.let {
         ErrorCard(it, Modifier.fillMaxWidth())
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(if (compact) 6.dp else 12.dp))
     }
-    Text(info.title, style = MaterialTheme.typography.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    Text(info.title, style = MaterialTheme.typography.headlineMedium, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
     if (info.artist.isNotEmpty()) {
         Text(info.artist, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
-    if (info.album.isNotEmpty()) {
+    if (info.album.isNotEmpty() && !compact) {
         Text(info.album, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
-    Spacer(Modifier.height(16.dp))
-    Progress(info, state.canSeek, source::seekTo)
+    Spacer(Modifier.height(if (compact) 8.dp else 16.dp))
+    Progress(info, state.canSeek, source::seekTo, compact)
 }
 
 /**
@@ -164,7 +167,7 @@ private val PLAY_SIZE = 96.dp
 
 /** Position extrapolated from the last sample while playing; a slider when seeking is allowed. */
 @Composable
-private fun Progress(info: PlaybackInfo, canSeek: Boolean, seekTo: (Long) -> Unit) {
+private fun Progress(info: PlaybackInfo, canSeek: Boolean, seekTo: (Long) -> Unit, compact: Boolean = false) {
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(info.playing, info.sampledAtMs) {
         now = SystemClock.elapsedRealtime()
@@ -179,7 +182,7 @@ private fun Progress(info: PlaybackInfo, canSeek: Boolean, seekTo: (Long) -> Uni
     var dragValue by remember { mutableFloatStateOf(0f) }
     if (info.durationMs > 0) {
         val fraction = pos.toFloat() / info.durationMs
-        if (canSeek) {
+        if (canSeek && !compact) {
             Slider(
                 value = if (dragging) dragValue else fraction,
                 onValueChange = { dragging = true; dragValue = it },
@@ -190,8 +193,8 @@ private fun Progress(info: PlaybackInfo, canSeek: Boolean, seekTo: (Long) -> Uni
                 modifier = Modifier.fillMaxWidth().height(48.dp),
             )
         } else {
-            LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)))
-            Spacer(Modifier.height(8.dp))
+            LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().height(if (compact) 6.dp else 8.dp).clip(RoundedCornerShape(4.dp)))
+            Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
         }
     }
     Row(Modifier.fillMaxWidth()) {

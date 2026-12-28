@@ -71,10 +71,13 @@ class DefaultMediaHub(
     override val apps: StateFlow<List<MediaApp>> = discovery.apps
 
     /** Apps declaring `<uses name="media"/>` for Android Auto; [apps] also has the others. */
-    val carMediaApps: StateFlow<List<MediaApp>> = discovery.carMediaApps
+    override val carApps: StateFlow<List<MediaApp>> = discovery.carMediaApps
 
     /** False while we lack notification access, i.e. only our own connection is tracked. */
     val sessionAccess: StateFlow<Boolean> = tracker.available
+
+    /** Active system media sessions, for apps whose MediaBrowser refuses third-party hosts. */
+    internal val sessionSources: StateFlow<List<SessionSource>> get() = tracker.sources
 
     override val playback: StateFlow<PlaybackInfo?> = _playback.asStateFlow()
 
@@ -139,10 +142,23 @@ class DefaultMediaHub(
         target()?.pause()
     }
 
+    override fun pauseAll() {
+        // Releasing a MediaBrowser/MediaController does not pause the app: it keeps playing on its own.
+        val sources = buildList {
+            _current.value?.let(::add)
+            _connection.value?.let(::add)
+            addAll(tracker.sources.value)
+        }
+        for (source in pauseTargets(sources)) {
+            runCatching { source.pause() }
+        }
+    }
+
     @Composable
     override fun Screen(app: MediaApp, driving: Boolean, modifier: Modifier) = MediaAppScreen(this, app, driving, modifier)
 
     override fun release() {
+        pauseAll()
         discovery.release()
         tracker.release()
         _connection.value?.release()

@@ -22,6 +22,7 @@ object Dash {
     val GlowTeal = Color(0xFF0F2A2E)
     val GlowAmber = Color(0xFF2A1D0A)
     val GlowIdle = Color(0xFF0E1D22)
+    val Sheet = Color(0xFF10171C)
 }
 
 private val Scheme = darkColorScheme(

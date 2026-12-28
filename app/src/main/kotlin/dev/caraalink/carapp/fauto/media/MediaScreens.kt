@@ -1,5 +1,9 @@
 package dev.caraalink.carapp.fauto.media
 
+import android.app.ActivityOptions
+import android.content.Context
+import android.content.Intent
+import android.view.Display
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -48,13 +52,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.MediaItem
@@ -94,6 +102,19 @@ internal fun MediaAppScreen(hub: DefaultMediaHub, app: MediaApp, driving: Boolea
     Column(modifier.background(MaterialTheme.colorScheme.background)) {
         TopBar(app, ui, status, source)
         Box(Modifier.weight(1f).fillMaxWidth()) {
+            val failed = status as? MediaConnection.Status.Failed
+            if (failed?.error?.restricted == true) {
+                val sessions by hub.sessionSources.collectAsState()
+                RestrictedMediaBody(
+                    hub = hub,
+                    app = app,
+                    error = failed.error,
+                    session = sessions.firstOrNull { it.packageName == app.packageName },
+                    onRetry = connection::retry,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                return@Box
+            }
             AnimatedContent(
                 targetState = ui.view,
                 transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
@@ -107,6 +128,83 @@ internal fun MediaAppScreen(hub: DefaultMediaHub, app: MediaApp, driving: Boolea
                 }
             }
         }
+    }
+}
+
+/**
+ * Fallback for media apps whose browser refuses third-party hosts (Yandex Music/Plus and similar):
+ * when they play, their system media session still exposes the current track, controls and queue.
+ * Otherwise explain the restriction and give a shortcut to start the app on the phone.
+ */
+@Composable
+private fun RestrictedMediaBody(
+    hub: DefaultMediaHub,
+    app: MediaApp,
+    error: MediaError,
+    session: PlaybackSource?,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (session != null) {
+        val state by session.state.collectAsState()
+        var showQueue by remember { mutableStateOf(false) }
+        val waveLabel = stringResource(R.string.media_my_wave_short)
+        val waveQuery = stringResource(R.string.media_my_wave_query)
+        // Yandex Music refuses third-party browsing but still accepts play-from-search on its
+        // media session ("Моя волна"), and exposes the current queue through MediaSessionManager.
+        val shown = if (session.packageName == "ru.yandex.music") {
+            state.copy(
+                actions = listOf(
+                    CustomAction("my_wave", waveLabel, null) { session.playFromSearch(waveQuery) },
+                ) + state.actions,
+            )
+        } else {
+            state
+        }
+        if (showQueue) {
+            QueueView(session, state) { showQueue = false }
+        } else {
+            NowPlayingView(hub, session, shown) { view ->
+                if (view == MediaView.QUEUE) showQueue = true else onRetry()
+            }
+        }
+        return
+    }
+    val context = LocalContext.current
+    Column(
+        modifier.background(MaterialTheme.colorScheme.background).padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        AppBadge(app, 72)
+        Spacer(Modifier.height(20.dp))
+        Text(error.message, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(12.dp))
+        Text(
+            stringResource(R.string.media_restricted_hint),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(24.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Pill(stringResource(R.string.media_open_on_phone), selected = true, onClick = { openOnPhone(context, app.packageName) })
+            Pill(stringResource(R.string.media_action_retry), selected = false, onClick = onRetry)
+        }
+    }
+}
+
+/** Starts a phone app on the phone's own display, even from the car Presentation context. */
+private fun openOnPhone(context: Context, packageName: String) {
+    val intent = context.packageManager.getLaunchIntentForPackage(packageName)?.apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+    } ?: return
+    val appContext = context.applicationContext
+    runCatching {
+        val options = ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY)
+        appContext.startActivity(intent, options.toBundle())
+    }.onFailure {
+        runCatching { appContext.startActivity(intent) }
     }
 }
 

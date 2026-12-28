@@ -30,6 +30,7 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
     <!-- Standalone car shell discovers installed media/messaging/assistant apps (F-Auto parity). -->
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
@@ -96,6 +97,7 @@
         <activity
             android:name=".settings.SettingsActivity"
             android:label="@string/settings_advanced"
+            android:theme="@style/Theme.CarAALink.Settings"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:exported="false" />
 

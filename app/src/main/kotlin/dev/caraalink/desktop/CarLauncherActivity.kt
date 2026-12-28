@@ -16,6 +16,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -158,6 +159,20 @@ class CarLauncherActivity : ComponentActivity() {
         val context = LocalContext.current
         var themeId by remember(resumes.value) { mutableStateOf(AppSettings.carLauncherTheme(context)) }
         var dark by remember(resumes.value) { mutableStateOf(AppSettings.carLauncherDark(context)) }
+        // The launcher can be visible on the car display while the user changes its palette in
+        // the phone's Settings. A secondary-display activity stays resumed, so onResume never
+        // fires; follow the preference directly so the change applies live.
+        val prefs = remember(context) { androidx.preference.PreferenceManager.getDefaultSharedPreferences(context) }
+        DisposableEffect(prefs) {
+            val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                when (key) {
+                    "car_launcher_theme" -> themeId = AppSettings.carLauncherTheme(context)
+                    "car_launcher_dark" -> dark = AppSettings.carLauncherDark(context)
+                }
+            }
+            prefs.registerOnSharedPreferenceChangeListener(listener)
+            onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+        }
         val picked by produceState(AppSettings.carFavorites(context), resumes.value) {
             while (true) {
                 value = AppSettings.carFavorites(context)

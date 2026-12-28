@@ -11,9 +11,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
 import dev.caraalink.aa.AaSessionProbe
 import dev.caraalink.aa.AaTlsReceiver
 import dev.caraalink.aa.AaVersionProbe
@@ -21,14 +23,18 @@ import dev.caraalink.service.UsbLinkForegroundService
 import dev.caraalink.usb.UsbAccessoryConnection
 import dev.caraalink.settings.AppSettings
 import dev.caraalink.ui.AboutScreen
+import dev.caraalink.ui.AutoPermissionPrompt
 import dev.caraalink.ui.DiagnosticsScreen
 import dev.caraalink.ui.HelpScreen
 import dev.caraalink.ui.HomeScreen
 import dev.caraalink.ui.NearbyCarsScreen
 import dev.caraalink.ui.SettingsScreen
 import dev.caraalink.ui.SetupScreen
+import dev.caraalink.ui.UpdateAvailableDialog
 import dev.caraalink.ui.isCarConnected
 import dev.caraalink.ui.theme.AaBridgeTheme
+import dev.caraalink.updates.UpdateChecker
+import kotlinx.coroutines.launch
 
 enum class Screen { SETUP, HOME, SETTINGS, HELP, ABOUT, DIAGNOSTICS, NEARBY }
 
@@ -37,8 +43,16 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val TAG = "MainActivity"
+        private const val AUTO_UPDATE_CHECK_INTERVAL_MS = 30_000L
+        const val EXTRA_REQUEST_PERMISSIONS = "request_permissions"
         @Volatile private var startupServerChecked = false
+        @Volatile private var lastUpdateCheckAt = 0L
     }
+
+    /** Newer release found by the automatic check on app open. */
+    private val pendingUpdate = mutableStateOf<UpdateChecker.Release?>(null)
+    private val permissionRequestNonce = mutableIntStateOf(0)
+    private var skipNextUpdateCheckForAttach = false
 
     override fun attachBaseContext(newBase: android.content.Context) {
         super.attachBaseContext(dev.caraalink.settings.AppLocale.wrap(newBase))
@@ -58,9 +72,11 @@ class MainActivity : ComponentActivity() {
         maybeAutoStartOnAttach(intent)
         maybeStartAaTls(intent)
         maybeStartCarAppsPreview(intent)
+        skipNextUpdateCheckForAttach = intent?.action == UsbManager.ACTION_USB_ACCESSORY_ATTACHED
         val firstScreen = if (AppSettings.setupComplete(this)) Screen.HOME else Screen.SETUP
         setContent {
             AaBridgeTheme {
+                AutoPermissionPrompt(requestNonce = permissionRequestNonce.intValue) {
                 var screen by rememberSaveable { mutableStateOf(firstScreen) }
                 var fromSettings by rememberSaveable { mutableStateOf(false) }
                 var fromSetup by rememberSaveable { mutableStateOf(false) }
@@ -96,6 +112,13 @@ class MainActivity : ComponentActivity() {
                     Screen.ABOUT -> AboutScreen(onBack = back)
                     Screen.DIAGNOSTICS -> DiagnosticsScreen(onBack = back)
                     Screen.NEARBY -> NearbyCarsScreen(onBack = back, onConnecting = { screen = Screen.HOME })
+                }
+                }
+                pendingUpdate.value?.let { release ->
+                    UpdateAvailableDialog(release, onDismiss = {
+                        AppSettings.setDismissedUpdateTag(this@MainActivity, release.tag)
+                        pendingUpdate.value = null
+                    })
                 }
             }
         }
@@ -199,6 +222,7 @@ class MainActivity : ComponentActivity() {
             startupServerChecked = true
             checkAaServerOnLaunch()
         }
+        maybeCheckForUpdate()
         // Opening the app connects to the remembered car; the cable and a running attempt both win.
         // Without Nearby devices the scan can only fail; Home's Connect without a cable asks for it instead.
         val canScan = checkSelfPermission(dev.caraalink.ui.NEARBY_PERMISSION) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -209,6 +233,34 @@ class MainActivity : ComponentActivity() {
         if (AppSettings.autoConnectWireless(this) && canScan && !cableAttached &&
             dev.caraalink.ui.shouldAutoConnect(dev.caraalink.connection.ConnectionStateHolder.snapshot, AppSettings.wirelessCar(this) != null)) {
             dev.caraalink.ui.startWireless(this)
+        }
+    }
+
+    /** Checks GitHub Releases each time the app comes to the foreground; silent on failure/up-to-date. */
+    private fun maybeCheckForUpdate() {
+        if (!AppSettings.setupComplete(this)) return
+        // A USB attach launch is about starting the car session; don't cover the phone screen with a dialog.
+        if (skipNextUpdateCheckForAttach) {
+            skipNextUpdateCheckForAttach = false
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastUpdateCheckAt < AUTO_UPDATE_CHECK_INTERVAL_MS) return
+        lastUpdateCheckAt = now
+        val logger = dev.caraalink.diagnostics.DiagnosticLogger(applicationContext, "update")
+        lifecycleScope.launch {
+            when (val result = UpdateChecker.check(BuildConfig.VERSION_NAME)) {
+                is UpdateChecker.Result.Available -> {
+                    logger.log("update available: ${result.release.tag} (installed ${BuildConfig.VERSION_NAME})")
+                    if (AppSettings.dismissedUpdateTag(this@MainActivity) != result.release.tag) {
+                        pendingUpdate.value = result.release
+                    }
+                }
+                is UpdateChecker.Result.UpToDate ->
+                    logger.log("up to date: ${result.release?.tag ?: "no release"} (installed ${BuildConfig.VERSION_NAME})")
+                is UpdateChecker.Result.Failed ->
+                    logger.log("check failed: ${result.reason} ${result.detail ?: ""}")
+            }
         }
     }
 
@@ -238,6 +290,11 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         Log.i(TAG, "onNewIntent: action=${intent.action}")
+        skipNextUpdateCheckForAttach = intent.action == UsbManager.ACTION_USB_ACCESSORY_ATTACHED
+        if (intent.getBooleanExtra(EXTRA_REQUEST_PERMISSIONS, false)) {
+            permissionRequestNonce.intValue++
+            intent.removeExtra(EXTRA_REQUEST_PERMISSIONS)
+        }
         maybeAutoStartOnAttach(intent)
         maybeStartAaTls(intent)
         maybeStartCarAppsPreview(intent)

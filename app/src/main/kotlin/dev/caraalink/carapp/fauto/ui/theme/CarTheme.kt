@@ -1,14 +1,20 @@
 package dev.caraalink.carapp.fauto.ui.theme
 
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -34,6 +40,16 @@ data class CarDimens(
 )
 
 val LocalCarDimens = staticCompositionLocalOf { CarDimens() }
+
+/** Mask applied to launcher/app icons; set from Settings.iconShape in CarRuntime.Root. */
+val LocalCarIconShape = staticCompositionLocalOf<Shape> { CircleShape }
+
+fun carIconShape(name: String): Shape = when (name) {
+    "squircle" -> RoundedCornerShape(percent = 32)
+    "rounded" -> RoundedCornerShape(percent = 20)
+    "square" -> RectangleShape
+    else -> CircleShape
+}
 
 /** Brand accent: a river teal (the Aare is famously turquoise). */
 private val Teal = Color(0xFF3DDBC6)
@@ -96,10 +112,13 @@ private val CarType = Typography(
     headlineSmall = TextStyle(fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Medium),
     titleLarge = TextStyle(fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.Medium),
     titleMedium = TextStyle(fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.Medium),
+    titleSmall = TextStyle(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium),
     bodyLarge = TextStyle(fontSize = 24.sp, lineHeight = 32.sp),
     bodyMedium = TextStyle(fontSize = 22.sp, lineHeight = 30.sp),
+    bodySmall = TextStyle(fontSize = 18.sp, lineHeight = 24.sp),
     labelLarge = TextStyle(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium),
     labelMedium = TextStyle(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium),
+    labelSmall = TextStyle(fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium),
 )
 
 private val CarShapes = Shapes(
@@ -111,12 +130,20 @@ private val CarShapes = Shapes(
 
 @Composable
 fun CarTheme(night: Boolean, content: @Composable () -> Unit) {
+    val scheme = if (night) NightColors else DayColors
     MaterialTheme(
-        colorScheme = if (night) NightColors else DayColors,
+        colorScheme = scheme,
         typography = CarType,
         shapes = CarShapes,
-        content = content,
-    )
+    ) {
+        // MaterialTheme alone does not provide a content color (Surface normally does); without
+        // this, Text with no explicit color renders black even on dark car screens.
+        CompositionLocalProvider(
+            LocalContentColor provides scheme.onBackground,
+            LocalTextStyle provides CarType.bodyLarge,
+            content = content,
+        )
+    }
 }
 
 /** Phone UI theme: same palette, normal phone type scale. */

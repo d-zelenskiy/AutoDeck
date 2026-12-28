@@ -33,6 +33,7 @@ import dev.caraalink.connection.WirelessPhase
 import dev.caraalink.diagnostics.AdbHandshakeProbe
 import dev.caraalink.diagnostics.DiagnosticLogger
 import dev.caraalink.link.SocketTransport
+import dev.caraalink.media.PlaybackStopper
 import dev.caraalink.usb.UsbAccessoryConnection
 import dev.caraalink.wireless.CarHello
 import dev.caraalink.wireless.CarMatch
@@ -51,6 +52,10 @@ import dev.caraalink.diagnostics.UsbSnifferDiagnostic
  * once Phase 3 lands.
  */
 class UsbLinkForegroundService : Service() {
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(dev.caraalink.settings.AppLocale.wrap(newBase))
+    }
 
     private val handler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
@@ -138,11 +143,21 @@ class UsbLinkForegroundService : Service() {
         sniffer?.stop()
         adbProbe?.stop()
         adbProbe = null
+        val car = AppSettings.wirelessCar(this@UsbLinkForegroundService)
+        val switchingToWireless = shouldAutoSwitchOnDetach(
+            enabled = AppSettings.autoSwitchWireless(this@UsbLinkForegroundService),
+            hasRememberedCar = car != null,
+            hasPermission = hasNearbyPermission(),
+            stopping = stopping,
+            link = linkBefore,
+        )
         // End the dead session quietly: releases AA probe, encoder and displays without
-        // reporting ERROR or stopping the service during the replug grace period.
+        // reporting ERROR or stopping the service during the replug grace period. When
+        // switching to the remembered wireless car, keep AA/media alive for that handover.
         val ended = session
         if (ended != null) recordQdCloseIfNeeded()
-        ended?.stopFromDetach()
+        if (switchingToWireless) ended?.stopForHandover() else ended?.stopFromDetach()
+        sessionSilencedMedia = ended?.silencedMediaOnRelease == true
         if (session === ended) session = null
         ConnectionStateHolder.update {
             it.copy(
@@ -150,19 +165,12 @@ class UsbLinkForegroundService : Service() {
                 mirroring = false, desktop = false, carApps = false,
             )
         }
-        val car = AppSettings.wirelessCar(this@UsbLinkForegroundService)
-        if (shouldAutoSwitchOnDetach(
-                enabled = AppSettings.autoSwitchWireless(this@UsbLinkForegroundService),
-                hasRememberedCar = car != null,
-                hasPermission = hasNearbyPermission(),
-                stopping = stopping,
-                link = linkBefore,
-            )
-        ) {
-            Log.i(TAG, "USB detached -- switching to wireless '${car!!.name}' in ${AUTO_SWITCH_DELAY_MS}ms")
+        if (switchingToWireless && car != null) {
+            Log.i(TAG, "USB detached -- switching to wireless '${car.name}' in ${AUTO_SWITCH_DELAY_MS}ms")
             detachStopRunnable?.let { handler.removeCallbacks(it) }
             detachStopRunnable = null
             autoSwitchPending = true
+            sessionSilencedMedia = false
             autoSwitchRunnable?.let { handler.removeCallbacks(it) }
             val runnable = Runnable {
                 autoSwitchRunnable = null
@@ -173,6 +181,9 @@ class UsbLinkForegroundService : Service() {
             return
         }
         Log.i(TAG, "USB_ACCESSORY_DETACHED -- stopping in 30s unless reattached")
+        // The delayed stop runs later; media may play meanwhile, so don't let the just-released
+        // session's dedup flag suppress the final stop-media in cleanUp()/onDestroy().
+        sessionSilencedMedia = false
         val runnable = Runnable {
             Log.i(TAG, "detachStopRunnable: still unplugged after 30s, stopping")
             stopping = true
@@ -214,6 +225,7 @@ class UsbLinkForegroundService : Service() {
             ACTION_STOP_DESKTOP -> session?.stopDesktop(openAa = intent.getBooleanExtra(EXTRA_OPEN_AA, false))
             ACTION_START_CARAPPS -> session?.startCarApps()
             ACTION_STOP_CARAPPS -> session?.stopCarApps(openAa = intent.getBooleanExtra(EXTRA_OPEN_AA, false))
+            ACTION_OPEN_AA -> session?.openAndroidAutoFromUser()
             ACTION_STOP -> {
                 Log.i(TAG, "onStartCommand: ACTION_STOP")
                 stopping = true
@@ -252,6 +264,8 @@ class UsbLinkForegroundService : Service() {
         if (quietLeftMs == 0L) transportReconnectAttempts = 0
         stopping = false
         detaching = false
+        mediaSilenced = false
+        sessionSilencedMedia = false
         // CRASH SEEN ON REAL HARDWARE (claude/roadmap.md): starting a
         // connectedDevice-typed foreground service throws SecurityException
         // once the accessory's permission grant has lapsed (e.g. it was
@@ -313,6 +327,8 @@ class UsbLinkForegroundService : Service() {
             session = null
         }
         ConnectionStateHolder.update { it.copy(link = CarLink.CABLE, wireless = WirelessPhase.IDLE, suggestion = null) }
+        mediaSilenced = false
+        sessionSilencedMedia = false
         Log.i(TAG, "beginSession: ${accessory.manufacturer}/${accessory.model}")
         sniffer?.stop()
         adbProbe?.stop()
@@ -326,6 +342,7 @@ class UsbLinkForegroundService : Service() {
                 Log.i(TAG, "session ended: $reason")
                 if (UsbAccessoryConnection.isQdLink(accessory)) lastQdCloseAt = SystemClock.elapsedRealtime()
                 sessionIsQd = false
+                sessionSilencedMedia = s.silencedMediaOnRelease
                 session = null
                 if (autoSwitchPending) {
                     Log.i(TAG, "session ended while waiting to switch to wireless")
@@ -372,8 +389,12 @@ class UsbLinkForegroundService : Service() {
         closeWireless(disconnect = true)
         ConnectionStateHolder.removeListener(stateListener)
         if (session != null) recordQdCloseIfNeeded()
-        session?.stop()
+        val ended = session
         session = null
+        ended?.stop()
+        // Covers OS destroying the service directly (not only ACTION_STOP/cleanUp): AA, media and TTS.
+        stopMediaPlayback(alreadySilenced = alreadySilencedBySession(ended))
+        sessionSilencedMedia = false
         detachStopRunnable?.let { handler.removeCallbacks(it) }
         detachStopRunnable = null
         runCatching { unregisterReceiver(detachReceiver) }
@@ -497,7 +518,10 @@ class UsbLinkForegroundService : Service() {
         adbProbe?.stop()
         adbProbe = null
         if (session != null) recordQdCloseIfNeeded()
-        session?.stop()
+        // Handover: the AA session was kept alive for wireless by stopForHandover().
+        val ended = session
+        ended?.stopForHandover()
+        sessionSilencedMedia = ended?.silencedMediaOnRelease == true
         session = null
         ConnectionStateHolder.update {
             it.copy(link = CarLink.NONE, phase = ConnectionPhase.DISCONNECTED, mirroring = false, desktop = false)
@@ -522,6 +546,8 @@ class UsbLinkForegroundService : Service() {
         }
         wirelessLog.log("start wireless: looking for '${target.name}' ${target.address}")
         stopping = false
+        mediaSilenced = false
+        sessionSilencedMedia = false
         acquireWakeLock()
         closeWireless(disconnect = false)
         acquireWifiLock()
@@ -713,6 +739,9 @@ class UsbLinkForegroundService : Service() {
     }
 
     private fun scheduleTransportReconnect() {
+        // A retry/backoff delays the final stop; media can start before we give up, so the
+        // release-time dedup flag must not suppress cleanUp()/onDestroy() media stopping.
+        sessionSilencedMedia = false
         val accessory = pendingAccessory ?: return
         if (!UsbAccessoryConnection.isHeadUnitAttached(this)) {
             Log.i(TAG, "scheduleTransportReconnect: accessory gone -- treating as USB detach")
@@ -743,6 +772,28 @@ class UsbLinkForegroundService : Service() {
     }
 
     private var cleaningUp = false
+    /** True once this service instance has silenced AA/media/TTS for the current stop. */
+    private var mediaSilenced = false
+    /** Set when a session's own release already stopped AA and paused media (even after session became null). */
+    @Volatile private var sessionSilencedMedia = false
+
+    private fun alreadySilencedBySession(ended: CarSession?): Boolean =
+        sessionSilencedMedia ||
+            (ended != null && sessionReleaseSilencedMedia(ended.handsOverAndroidAuto, ended.silencedMediaOnRelease))
+
+    /**
+     * App turned off / disconnected: stop AA playback and any music, video sound or speech still playing.
+     * [alreadySilenced] skips the duplicated AA stop/media pause when the session's own release just did it.
+     */
+    private fun stopMediaPlayback(alreadySilenced: Boolean = false) {
+        if (mediaSilenced) return
+        mediaSilenced = true
+        if (!alreadySilenced) {
+            dev.caraalink.aa.AaSessionProbe.active?.stop()
+            PlaybackStopper.pauseActiveMedia(applicationContext)
+        }
+        dev.caraalink.carapp.fauto.notify.CarNotificationListener.instance?.stopSpeaking()
+    }
 
     private fun stopSelfCleanly() {
         // A session stopped in here reports ERROR, which reaches maybeScheduleReconnect and calls back in.
@@ -772,10 +823,12 @@ class UsbLinkForegroundService : Service() {
         pendingAccessory = null
         closeWireless(disconnect = true)
         if (session != null) recordQdCloseIfNeeded()
-        session?.stop()
+        val ended = session
         session = null
+        ended?.stop()
         // Wireless sessions leave Android Auto running for a handover; the service ending is the last owner.
-        dev.caraalink.aa.AaSessionProbe.active?.stop()
+        stopMediaPlayback(alreadySilenced = alreadySilencedBySession(ended))
+        sessionSilencedMedia = false
         // Searching phases end with the service; NOT_FOUND, FAILED and WIFI_OFF stay for Home.
         ConnectionStateHolder.update {
             val active = it.wireless == WirelessPhase.SEARCHING || it.wireless == WirelessPhase.CONNECTING || it.wireless == WirelessPhase.RECONNECTING
@@ -880,6 +933,8 @@ class UsbLinkForegroundService : Service() {
                 },
             )
             .setOngoing(true)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
             .setContentIntent(openAppIntent)
         if (snapshot.mirroring || snapshot.desktop || snapshot.carApps) {
             val action = when {
@@ -933,6 +988,10 @@ class UsbLinkForegroundService : Service() {
         internal fun shouldStopOnError(previous: ConnectionPhase?, snapshot: ConnectionSnapshot): Boolean =
             snapshot.phase == ConnectionPhase.ERROR && previous != ConnectionPhase.ERROR && snapshot.link != CarLink.WIRELESS
 
+        /** A session release silenced media only when it did not hand Android Auto over to the next link. */
+        internal fun sessionReleaseSilencedMedia(handsOverAndroidAuto: Boolean, silencedOnRelease: Boolean): Boolean =
+            !handsOverAndroidAuto && silencedOnRelease
+
         /** Cable detach should start the remembered wireless car instead of stopping the service. */
         internal fun shouldAutoSwitchOnDetach(
             enabled: Boolean,
@@ -954,6 +1013,7 @@ class UsbLinkForegroundService : Service() {
         const val ACTION_STOP_DESKTOP = "dev.caraalink.service.action.STOP_DESKTOP"
         const val ACTION_START_CARAPPS = "dev.caraalink.service.action.START_CARAPPS"
         const val ACTION_STOP_CARAPPS = "dev.caraalink.service.action.STOP_CARAPPS"
+        const val ACTION_OPEN_AA = "dev.caraalink.service.action.OPEN_AA"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
         const val EXTRA_OPEN_AA = "open_aa"

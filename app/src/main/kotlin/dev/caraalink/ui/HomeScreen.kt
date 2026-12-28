@@ -2,28 +2,35 @@ package dev.caraalink.ui
 
 import android.content.Context
 import android.content.Intent
+import android.hardware.usb.UsbAccessory
+import android.hardware.usb.UsbManager
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.automirrored.rounded.ArrowForwardIos
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,13 +45,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -52,13 +65,15 @@ import androidx.lifecycle.repeatOnLifecycle
 import dev.caraalink.R
 import dev.caraalink.aa.AndroidAutoServer
 import dev.caraalink.connection.CarLink
+import dev.caraalink.connection.ConnectionPhase
 import dev.caraalink.connection.ConnectionSnapshot
 import dev.caraalink.connection.ConnectionStateHolder
 import dev.caraalink.connection.WirelessPhase
-import dev.caraalink.diagnostics.DiagnosticLogger
+import dev.caraalink.desktop.Desktop
 import dev.caraalink.service.UsbLinkForegroundService
 import dev.caraalink.settings.AppSettings
 import dev.caraalink.ui.theme.Dash
+import dev.caraalink.usb.UsbAccessoryConnection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -94,6 +109,22 @@ private fun rememberConnection(): ConnectionSnapshot {
     return snapshot
 }
 
+/** The attached head unit accessory, polled only while the screen is resumed. */
+@Composable
+private fun rememberCableAccessory(context: Context): UsbAccessory? {
+    var accessory by remember { mutableStateOf(UsbAccessoryConnection.headUnitAccessory(context)) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                accessory = UsbAccessoryConnection.headUnitAccessory(context)
+                delay(1_000L)
+            }
+        }
+    }
+    return accessory
+}
+
 /** The wordmark on screens without the settings gear. */
 @Composable
 fun BrandBar(modifier: Modifier = Modifier) {
@@ -124,122 +155,438 @@ private fun stopLink(context: Context) {
     context.startService(Intent(context, UsbLinkForegroundService::class.java).setAction(UsbLinkForegroundService.ACTION_STOP))
 }
 
+private fun reconnectCable(context: Context, accessory: UsbAccessory) {
+    val intent = Intent(context, UsbLinkForegroundService::class.java)
+        .setAction(UsbLinkForegroundService.ACTION_START_SESSION)
+        .putExtra(UsbManager.EXTRA_ACCESSORY, accessory)
+    context.startForegroundService(intent)
+}
+
 @Composable
 fun HomeScreen(onOpenSettings: () -> Unit, onOpenNearby: () -> Unit) {
     val context = LocalContext.current
     val serverRunning = rememberServerRunning()
     val connection = rememberConnection()
+    val cableAccessory = rememberCableAccessory(context)
+    var standaloneDefault by remember { mutableStateOf(AppSettings.standaloneCarApps(context)) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                standaloneDefault = AppSettings.standaloneCarApps(context)
+                delay(1_000L)
+            }
+        }
+    }
     val carConnected = connection.phase.isCarConnected()
-    val state = homeState(serverRunning, carConnected, connection.wireless)
+    val state = homeState(carConnected, connection.wireless)
     val searchName = carToRetry(connection, AppSettings.wirelessCar(context))?.name
     val carName = connection.carName ?: searchName ?: stringResource(R.string.state_connected)
-    val alert = state == HomeState.NEEDS_TAP || state == HomeState.NOT_FOUND || state == HomeState.WIFI_OFF
+    val activeMode = activeCarMode(connection)
+    val startingMode = startingCarMode(standaloneDefault)
+    val cableIdle = !carConnected && cableAccessory != null && connection.link == CarLink.NONE &&
+        connection.phase == ConnectionPhase.DISCONNECTED && connection.wireless == WirelessPhase.IDLE
+    val showAaPrepare = shouldShowAaPrepare(serverRunning, carConnected, standaloneDefault, activeMode)
+    var showModeSheet by remember { mutableStateOf(false) }
+    var desktopSetup by remember { mutableStateOf<Desktop.Status?>(null) }
+    var askMirrorTouch by remember { mutableStateOf(false) }
+    val setStandaloneDefault: (Boolean) -> Unit = { value ->
+        standaloneDefault = value
+        AppSettings.setStandaloneCarApps(context, value)
+    }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .dashGlow(
-                when {
-                    alert -> Dash.GlowAmber
-                    state == HomeState.READY -> Dash.GlowIdle
-                    else -> Dash.GlowTeal
-                },
-            )
-            .systemBarsPadding(),
-    ) {
-        DashTopBar(onOpenSettings)
-        Column(
-            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Spacer(Modifier.height(20.dp))
-            val car = painterResource(R.drawable.ic_car)
-            val warning = rememberVectorPainter(Icons.Rounded.Warning)
-            when (state) {
-                HomeState.READY -> StatusRing(RingMode.IDLE, car, stringResource(R.string.ring_ready))
-                HomeState.SEARCHING -> StatusRing(RingMode.SPIN, car, stringResource(R.string.ring_searching))
-                HomeState.CONNECTING -> StatusRing(RingMode.SPIN, car, stringResource(R.string.ring_connecting))
-                HomeState.CONNECTED -> StatusRing(RingMode.FULL, car, stringResource(R.string.ring_connected))
-                HomeState.NEEDS_TAP -> StatusRing(RingMode.ALERT, painterResource(R.drawable.ic_touch_app), stringResource(R.string.ring_needs_tap))
-                HomeState.NOT_FOUND -> StatusRing(RingMode.ALERT, warning, stringResource(R.string.ring_not_found))
-                HomeState.WIFI_OFF -> StatusRing(RingMode.ALERT, warning, stringResource(R.string.ring_wifi_off))
+    val orbMode: OrbMode
+    val orbIcon: Painter
+    val orbTint: Color
+    val overline: String
+    val overlineColor: Color
+    val title: String
+    val body: String
+    if (cableIdle) {
+        orbMode = OrbMode.IDLE
+        orbIcon = painterResource(R.drawable.ic_usb)
+        orbTint = Dash.Teal
+        overline = stringResource(R.string.home_free_overline)
+        overlineColor = Dash.Teal
+        title = stringResource(R.string.home_free_title)
+        body = stringResource(R.string.home_free_body)
+    } else {
+        when (state) {
+            HomeState.READY -> {
+                orbMode = OrbMode.IDLE
+                orbIcon = painterResource(R.drawable.ic_car)
+                orbTint = Dash.Muted
+                overline = stringResource(R.string.ring_ready)
+                overlineColor = Dash.Muted
+                title = stringResource(R.string.home_ready_title)
+                body = stringResource(R.string.home_ready_body)
             }
-            Spacer(Modifier.height(22.dp))
-            val title = when (state) {
-                HomeState.READY -> stringResource(R.string.home_ready_title)
-                HomeState.NEEDS_TAP -> stringResource(R.string.home_needs_tap_title)
-                HomeState.CONNECTED -> carName
-                HomeState.SEARCHING, HomeState.CONNECTING -> searchName ?: stringResource(R.string.nearby_your_car)
-                HomeState.NOT_FOUND -> if (connection.wireless == WirelessPhase.FAILED) {
+            HomeState.SEARCHING -> {
+                orbMode = OrbMode.SPIN
+                orbIcon = painterResource(R.drawable.ic_car)
+                orbTint = Dash.Text
+                overline = stringResource(R.string.ring_searching)
+                overlineColor = Dash.Teal
+                title = searchName ?: stringResource(R.string.nearby_your_car)
+                body = stringResource(R.string.home_searching_body)
+            }
+            HomeState.CONNECTING -> {
+                orbMode = OrbMode.SPIN
+                orbIcon = painterResource(R.drawable.ic_car)
+                orbTint = Dash.Text
+                overline = stringResource(R.string.ring_connecting)
+                overlineColor = Dash.Teal
+                title = searchName ?: stringResource(R.string.nearby_your_car)
+                body = stringResource(R.string.home_connecting_body)
+            }
+            HomeState.CONNECTED -> {
+                orbMode = OrbMode.FULL
+                orbIcon = painterResource(R.drawable.ic_car)
+                orbTint = Dash.Text
+                overline = if (connection.link == CarLink.CABLE) {
+                    stringResource(R.string.home_status_connected_usb)
+                } else {
+                    stringResource(R.string.ring_connected)
+                }
+                overlineColor = Dash.Teal
+                title = carName
+                body = stringResource(R.string.home_connected_body)
+            }
+            HomeState.NOT_FOUND -> {
+                orbMode = OrbMode.IDLE
+                orbIcon = painterResource(R.drawable.ic_car)
+                orbTint = Dash.Muted
+                overline = stringResource(R.string.ring_not_found)
+                overlineColor = Dash.Muted
+                title = if (connection.wireless == WirelessPhase.FAILED) {
                     stringResource(R.string.home_failed_title, searchName ?: "")
                 } else {
                     stringResource(R.string.home_not_found_title)
                 }
-                HomeState.WIFI_OFF -> stringResource(R.string.home_wifi_off_title)
+                body = stringResource(R.string.home_not_found_body)
             }
-            val body = when (state) {
-                HomeState.READY -> R.string.home_ready_body
-                HomeState.NEEDS_TAP -> R.string.home_needs_tap_body
-                HomeState.CONNECTED -> when {
-                    connection.carApps -> R.string.carapps_active_body
-                    connection.mirroring -> R.string.mirror_active_body
-                    connection.desktop -> R.string.desktop_active_body
-                    else -> R.string.home_connected_body
-                }
-                HomeState.SEARCHING -> R.string.home_searching_body
-                HomeState.CONNECTING -> R.string.home_connecting_body
-                HomeState.NOT_FOUND -> R.string.home_not_found_body
-                HomeState.WIFI_OFF -> R.string.home_wifi_off_body
+            HomeState.WIFI_OFF -> {
+                orbMode = OrbMode.IDLE
+                orbIcon = painterResource(R.drawable.ic_wifi)
+                orbTint = Dash.Muted
+                overline = stringResource(R.string.ring_wifi_off)
+                overlineColor = Dash.Muted
+                title = stringResource(R.string.home_wifi_off_title)
+                body = stringResource(R.string.home_wifi_off_body)
             }
-            Text(title, style = MaterialTheme.typography.headlineMedium, color = Dash.Text, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(6.dp))
-            Text(stringResource(body), style = MaterialTheme.typography.bodyLarge, color = Dash.Muted, textAlign = TextAlign.Center)
-            if (state == HomeState.NEEDS_TAP) {
-                Spacer(Modifier.height(20.dp))
-                MenuHint(stringResource(R.string.menu_start_server))
-            }
-            if (state == HomeState.NOT_FOUND) {
-                connection.suggestion?.let { found -> Spacer(Modifier.height(18.dp)); SuggestionTile(found.name) { startWireless(context, found.address, found.name) } }
-            }
-            Spacer(Modifier.height(24.dp))
         }
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(36.dp, Alignment.CenterHorizontally)) {
-                Telltale(
-                    painterResource(R.drawable.ic_server),
-                    stringResource(R.string.tile_server),
-                    if (serverRunning) Lamp.ON else Lamp.ALERT,
-                    onClick = { AndroidAutoServer.openSettings(context) },
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Dash.Background)
+            .systemBarsPadding(),
+    ) {
+        DashTopBar(onOpenSettings)
+        Box(
+            Modifier.weight(1f).fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Column(
+                Modifier
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Spacer(Modifier.height(20.dp))
+                StatusOrb(orbMode, orbIcon, iconTint = orbTint)
+                Spacer(Modifier.height(10.dp))
+                DashOverline(overline, color = overlineColor)
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    title,
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = Dash.Text,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                val cable = carConnected && connection.link == CarLink.CABLE
-                Telltale(
-                    painterResource(if (cable) R.drawable.ic_usb else R.drawable.ic_wifi),
-                    stringResource(
-                        when {
-                            !carConnected -> R.string.tile_link
-                            cable -> R.string.link_cable_short
-                            else -> R.string.link_wireless_short
-                        },
-                    ),
-                    when {
-                        carConnected -> Lamp.ON
-                        state == HomeState.WIFI_OFF -> Lamp.ALERT
-                        else -> Lamp.OFF
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    body,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = Dash.Muted,
+                    textAlign = TextAlign.Center,
+                )
+                if (state == HomeState.NOT_FOUND) {
+                    connection.suggestion?.let { found ->
+                        Spacer(Modifier.height(18.dp))
+                        SuggestionTile(found.name) { startWireless(context, found.address, found.name) }
+                    }
+                }
+                Spacer(Modifier.height(22.dp))
+                ModeCard(
+                    overline = stringResource(if (carConnected) R.string.home_mode_overline_active else R.string.home_mode_overline),
+                    mode = if (carConnected) activeMode else startingMode,
+                    actionText = if (carConnected) stringResource(R.string.home_mode_change) else null,
+                    onClick = { showModeSheet = true },
+                )
+                if (showAaPrepare) {
+                    Spacer(Modifier.height(12.dp))
+                    AaPrepareSection(serverRunning)
+                }
+                if (cableIdle) {
+                    Spacer(Modifier.height(18.dp))
+                    GlowButton(stringResource(R.string.home_ready_reconnect), {
+                        cableAccessory?.let { reconnectCable(context, it) }
+                    })
+                }
+                if (carConnected) {
+                    if (!connection.desktop || !connection.mirroring) {
+                        Spacer(Modifier.height(18.dp))
+                        DashOverline(
+                            stringResource(R.string.home_more_modes_overline),
+                            color = Dash.Muted,
+                            textAlign = TextAlign.Start,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        if (!connection.desktop) {
+                            DesktopAction(false, stringResource(R.string.car_desktop))
+                        }
+                        if (!connection.mirroring) {
+                            MirrorAction(false, stringResource(R.string.car_mirror))
+                        }
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    TileButton(stringResource(R.string.home_disconnect), { stopLink(context) })
+                } else {
+                    HomeActions(state, connection, onOpenNearby)
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+
+    if (showModeSheet) {
+        ModeSheet(
+            connected = carConnected,
+            activeMode = activeMode,
+            standaloneDefault = standaloneDefault,
+            serverRunning = serverRunning,
+            onDismiss = { showModeSheet = false },
+            onDefaultChange = setStandaloneDefault,
+            onSelectMode = { mode ->
+                showModeSheet = false
+                if (!carConnected) {
+                    setStandaloneDefault(mode == CarMode.STANDALONE)
+                } else {
+                    when (mode) {
+                        CarMode.ANDROID_AUTO -> if (activeMode != CarMode.ANDROID_AUTO) requestAndroidAuto(context)
+                        CarMode.CAR_APPS_DESKTOP -> if (activeMode != CarMode.CAR_APPS_DESKTOP) {
+                            startDesktopFromUi(context) { desktopSetup = it }
+                        }
+                        CarMode.PHONE_SCREEN -> if (activeMode != CarMode.PHONE_SCREEN) {
+                            startMirrorFromUi(context) { askMirrorTouch = true }
+                        }
+                        CarMode.STANDALONE -> if (activeMode != CarMode.STANDALONE) requestCarApps(context)
+                    }
+                }
+            },
+        )
+    }
+    desktopSetup?.let { status ->
+        DesktopSetupAlert(status) { desktopSetup = null }
+    }
+    if (askMirrorTouch) {
+        MirrorTouchDialog { askMirrorTouch = false }
+    }
+}
+
+/** A mode tile: what auto-starts / what is on the car screen now, with an adaptive action row. */
+@Composable
+private fun ModeCard(overline: String, mode: CarMode, actionText: String?, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(20.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 84.dp)
+            .clip(shape)
+            .background(Dash.Tile)
+            .border(1.dp, Dash.TileBorder, shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+    ) {
+        DashOverline(
+            overline,
+            color = Dash.Muted,
+            textAlign = TextAlign.Start,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(4.dp))
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val stacked = maxWidth < 300.dp
+            if (stacked) {
+                Column {
+                    ModeCardTexts(mode)
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (actionText != null) {
+                            Text(actionText, color = Dash.Teal, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Spacer(Modifier.width(2.dp))
+                        }
+                        Icon(Icons.AutoMirrored.Rounded.ArrowForwardIos, contentDescription = null, tint = Dash.Teal, modifier = Modifier.size(16.dp))
+                    }
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { ModeCardTexts(mode) }
+                    Spacer(Modifier.width(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (actionText != null) {
+                            Text(actionText, color = Dash.Teal, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Spacer(Modifier.width(2.dp))
+                        }
+                        Icon(Icons.AutoMirrored.Rounded.ArrowForwardIos, contentDescription = null, tint = Dash.Teal, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModeCardTexts(mode: CarMode) {
+    Text(
+        carModeName(mode),
+        color = Dash.Text,
+        fontSize = 18.sp,
+        fontWeight = FontWeight.Bold,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
+    Spacer(Modifier.height(2.dp))
+    Text(
+        carModeDescription(mode),
+        color = Dash.Muted,
+        fontSize = 13.sp,
+        maxLines = 3,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/** Quiet inline Android Auto prepare row; expands into manual steps only after an attempt still leaves it off. */
+@Composable
+private fun AaPrepareSection(serverRunning: Boolean) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var preparing by remember { mutableStateOf(false) }
+    var attempted by remember { mutableStateOf(false) }
+    var checkedUp by remember { mutableStateOf(false) }
+    LaunchedEffect(serverRunning) {
+        if (serverRunning) {
+            preparing = false
+            attempted = false
+            checkedUp = false
+        }
+    }
+    LaunchedEffect(preparing) {
+        if (preparing) {
+            delay(5_000L)
+            preparing = false
+        }
+    }
+    if (checkedUp) return
+    val shape = RoundedCornerShape(16.dp)
+    if (!attempted || preparing) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .clip(shape)
+                .background(Dash.Tile)
+                .border(1.dp, Dash.TileBorder, shape)
+                .clickable(enabled = !preparing) {
+                    preparing = true
+                    attempted = true
+                    AndroidAutoServer.startServerOrOpenSettings(context)
+                }
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            if (preparing) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    color = Dash.Teal,
+                    strokeWidth = 2.dp,
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    stringResource(R.string.aa_preparing),
+                    color = Dash.Muted,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                )
+            } else {
+                val row = stringResource(R.string.aa_prepare_row)
+                val action = stringResource(R.string.aa_prepare_action)
+                Text(
+                    buildAnnotatedString {
+                        append(row)
+                        append(" — ")
+                        withStyle(SpanStyle(color = Dash.Teal, fontWeight = FontWeight.ExtraBold)) { append(action) }
                     },
+                    color = Dash.Text,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
                 )
-                Telltale(painterResource(R.drawable.ic_car), stringResource(R.string.tile_car), if (carConnected) Lamp.ON else Lamp.OFF)
             }
-            Spacer(Modifier.height(16.dp))
-            // The phone screen doesn't need Android Auto's server, so it's there whenever a car is.
-            if (carConnected) {
-                if (!connection.mirroring) DesktopAction(connection.desktop)
-                if (!connection.desktop) MirrorAction(connection.mirroring)
-                if (!connection.mirroring && !connection.desktop) CarAppsAction(connection.carApps)
-                Spacer(Modifier.height(4.dp))
+        }
+    } else if (!serverRunning) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(Dash.Tile)
+                .border(1.dp, Dash.TileBorder, RoundedCornerShape(20.dp))
+                .padding(16.dp),
+        ) {
+            Text(
+                stringResource(R.string.aa_manual_title),
+                color = Dash.Text,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                stringResource(R.string.aa_manual_intro),
+                color = Dash.Muted,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(stringResource(R.string.aa_manual_step1), color = Dash.Text, fontSize = 14.sp)
+            Spacer(Modifier.height(8.dp))
+            Text(stringResource(R.string.aa_manual_step2a), color = Dash.Text, fontSize = 14.sp)
+            Spacer(Modifier.height(6.dp))
+            MenuHint(stringResource(R.string.menu_start_server))
+            Spacer(Modifier.height(14.dp))
+            GlowButton(stringResource(R.string.aa_manual_check), {
+                scope.launch {
+                    preparing = true
+                    val up = withContext(Dispatchers.IO) { AndroidAutoServer.isRunning() }
+                    if (up) checkedUp = true
+                    preparing = false
+                }
+            })
+            Spacer(Modifier.height(2.dp))
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                DashLink(stringResource(R.string.open_aa)) { AndroidAutoServer.openSettings(context) }
             }
-            HomeActions(state, connection, onOpenNearby)
-            ShizukuHint()
-            SendLogsLink()
         }
     }
 }
@@ -249,63 +596,22 @@ fun HomeScreen(onOpenSettings: () -> Unit, onOpenNearby: () -> Unit) {
 private fun HomeActions(state: HomeState, connection: ConnectionSnapshot, onOpenNearby: () -> Unit) {
     val context = LocalContext.current
     when (state) {
-        HomeState.READY -> Unit
-        HomeState.SEARCHING, HomeState.CONNECTING -> DashLink(stringResource(R.string.home_use_another_car), onOpenNearby)
-        HomeState.CONNECTED -> if (connection.link == CarLink.WIRELESS) DashLink(stringResource(R.string.home_disconnect)) { stopLink(context) }
-        HomeState.NEEDS_TAP -> AmberButton(stringResource(R.string.open_aa), { AndroidAutoServer.startServerOrOpenSettings(context) })
+        HomeState.READY, HomeState.CONNECTED -> Unit
+        HomeState.SEARCHING, HomeState.CONNECTING -> {
+            Spacer(Modifier.height(8.dp))
+            DashLink(stringResource(R.string.home_use_another_car), onOpenNearby)
+        }
         HomeState.NOT_FOUND -> {
+            Spacer(Modifier.height(18.dp))
             GlowButton(stringResource(R.string.home_try_again), { retryWireless(context, connection) })
             Spacer(Modifier.height(4.dp))
             DashLink(stringResource(R.string.home_choose_car), onOpenNearby)
         }
         HomeState.WIFI_OFF -> {
-            AmberButton(stringResource(R.string.home_wifi_settings), { context.startActivity(Intent(Settings.Panel.ACTION_WIFI)) })
+            Spacer(Modifier.height(18.dp))
+            GlowButton(stringResource(R.string.home_wifi_settings), { context.startActivity(Intent(Settings.Panel.ACTION_WIFI)) })
             Spacer(Modifier.height(4.dp))
             DashLink(stringResource(R.string.home_try_again)) { retryWireless(context, connection) }
-        }
-    }
-}
-
-/** After a restart wireless debugging is off: say so while the driver can still fix it at home. */
-@Composable
-private fun ShizukuHint() {
-    val context = LocalContext.current
-    var status by remember { mutableStateOf(dev.caraalink.desktop.Desktop.status(context)) }
-    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (true) {
-                status = dev.caraalink.desktop.Desktop.status(context)
-                delay(1_000)
-            }
-        }
-    }
-    if (!AppSettings.usedCarApps(context)) return
-    if (status != dev.caraalink.desktop.Desktop.Status.DEBUGGING_OFF) return
-    Spacer(Modifier.height(4.dp))
-    Text(
-        stringResource(R.string.shizuku_hint),
-        color = Dash.Amber,
-        fontSize = 13.sp,
-        textAlign = TextAlign.Center,
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .clickable { dev.caraalink.desktop.Desktop.fixNextStep(context) }
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-    )
-}
-
-/** Zips the logs and opens the share sheet, so a tester far away can send them over any chat app. */
-@Composable
-private fun SendLogsLink() {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    Spacer(Modifier.height(4.dp))
-    DashLink(stringResource(R.string.home_send_logs)) {
-        scope.launch {
-            runCatching { withContext(Dispatchers.IO) { DiagnosticLogger(context, "app").shareAllLogsIntent() } }
-                .onSuccess { context.startActivity(Intent.createChooser(it, null)) }
-                .onFailure { Toast.makeText(context, it.toString(), Toast.LENGTH_LONG).show() }
         }
     }
 }

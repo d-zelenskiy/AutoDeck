@@ -2,13 +2,7 @@ package dev.caraalink.ui
 
 import androidx.compose.ui.graphics.Color
 import dev.caraalink.ui.theme.Dash
-import android.Manifest
 import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -52,29 +46,19 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import dev.caraalink.R
 import dev.caraalink.aa.AndroidAutoServer
 import dev.caraalink.settings.AppSettings
+import dev.caraalink.settings.findActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-private val SETUP_PERMISSIONS = buildList {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
-    add(Manifest.permission.ACCESS_FINE_LOCATION)
-    add(Manifest.permission.ACCESS_COARSE_LOCATION)
-    add(Manifest.permission.RECORD_AUDIO)
-}.toTypedArray()
-
-private fun Context.granted(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
-
 fun permissionsGranted(context: Context): Boolean =
-    NotificationManagerCompat.from(context).areNotificationsEnabled() &&
-        (context.granted(Manifest.permission.ACCESS_COARSE_LOCATION) || context.granted(Manifest.permission.ACCESS_FINE_LOCATION)) &&
-        context.granted(Manifest.permission.RECORD_AUDIO)
+    AppPermissions.permissionsGranted(context) && AppPermissions.notificationAccessGranted(context)
 
 private fun progress(context: Context, serverRunning: Boolean) = SetupProgress(
     permissionsGranted = permissionsGranted(context),
@@ -88,6 +72,8 @@ fun SetupScreen(onDone: () -> Unit, onOpenSettings: () -> Unit) {
     val context = LocalContext.current
     var step by remember { mutableIntStateOf(progress(context, serverRunning = false).currentStep()) }
     var requested by rememberSaveable { mutableStateOf(false) }
+    var missing by remember { mutableStateOf(AppPermissions.missingRuntime(context)) }
+    var notificationMissing by remember { mutableStateOf(!AppPermissions.notificationAccessGranted(context)) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
 
     // Re-check everything while visible: permissions change in system settings, the server in Android Auto.
@@ -95,6 +81,8 @@ fun SetupScreen(onDone: () -> Unit, onOpenSettings: () -> Unit) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 val running = withContext(Dispatchers.IO) { AndroidAutoServer.isRunning() }
+                missing = AppPermissions.missingRuntime(context)
+                notificationMissing = !AppPermissions.notificationAccessGranted(context)
                 step = progress(context, running).currentStep()
                 if (step == 5) {
                     AppSettings.setSetupComplete(context, true)
@@ -108,6 +96,8 @@ fun SetupScreen(onDone: () -> Unit, onOpenSettings: () -> Unit) {
     // The resume after the dialog re-runs the check above; this only marks that we asked.
     val askPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         requested = true
+        missing = AppPermissions.missingRuntime(context)
+        notificationMissing = !AppPermissions.notificationAccessGranted(context)
     }
 
     Surface(Modifier.fillMaxSize().dashGlow(Dash.GlowIdle), color = Color.Transparent, contentColor = Dash.Text) {
@@ -120,16 +110,32 @@ fun SetupScreen(onDone: () -> Unit, onOpenSettings: () -> Unit) {
                 Spacer(Modifier.height(20.dp))
 
                 StepCard(1, step, R.string.setup_perm_title, R.string.setup_perm_body) {
-                    GlowButton(stringResource(R.string.setup_perm_button), {
-                        if (requested) {
-                            context.startActivity(
-                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                            )
-                        } else {
-                            askPermissions.launch(SETUP_PERMISSIONS)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        GlowButton(stringResource(R.string.setup_perm_button), {
+                            val currentMissing = AppPermissions.missingRuntime(context)
+                            val currentNotificationMissing = !AppPermissions.notificationAccessGranted(context)
+                            missing = currentMissing
+                            notificationMissing = currentNotificationMissing
+                            if (currentMissing.isNotEmpty()) {
+                                val activity = context.findActivity()
+                                val permanentlyDenied = requested && currentMissing.any { perm ->
+                                    activity != null && !ActivityCompat.shouldShowRequestPermissionRationale(activity, perm)
+                                }
+                                if (permanentlyDenied) AppPermissions.openAppDetails(context)
+                                else askPermissions.launch(currentMissing.toTypedArray())
+                            } else if (currentNotificationMissing) {
+                                AppPermissions.openNotificationAccess(context)
+                            } else {
+                                AppPermissions.openAppDetails(context)
+                            }
+                        })
+                        if (notificationMissing) {
+                            Spacer(Modifier.height(8.dp))
+                            TextButton(onClick = { AppPermissions.openNotificationAccess(context) }) {
+                                Text(stringResource(R.string.permission_open_notification_access))
+                            }
                         }
-                    })
+                    }
                 }
                 StepCard(2, step, R.string.setup_dev_title, R.string.setup_dev_body) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {

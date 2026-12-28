@@ -191,6 +191,12 @@ class AaSessionProbe(
     @Volatile
     private var audioPlayer: AaAudioPlayer? = null
 
+    private val playbackLock = Any()
+
+    /** Set by stop(): no new audio/mic/video decoding while a graceful shutdown drains. */
+    @Volatile
+    private var halted = false
+
     // AVMediaAckIndication (0x8004) flow control, confirmed from
     // mrmees/open-android-auto's protocol docs (GPL-3.0, paraphrased facts
     // only -- field numbers/names, not their prose): every MEDIA_SETUP
@@ -285,6 +291,7 @@ class AaSessionProbe(
             Log.w(TAG, "start: already running")
             return
         }
+        halted = false
         logger.log("=== AA session probe ${config.host}:${config.port}")
         Log.i(TAG, "start")
         // CarSession's watchdog starts polling this within milliseconds of
@@ -303,6 +310,14 @@ class AaSessionProbe(
     }
 
     fun stop() {
+        // Silence the AA audio/mic/video immediately instead of waiting for the graceful
+        // shutdown handshake below (which can take seconds): otherwise music keeps playing
+        // and audio focus stays held after the user disconnected or the app was turned off.
+        halted = true
+        videoSink = null
+        stopPlayback()
+        // Nothing in the audio queue may create a new player or feed after the stop latch.
+        runCatching { audioExecutor.shutdownNow() }
         val ch = activeChannel
         if (!running.compareAndSet(true, false)) {
             return
@@ -372,6 +387,32 @@ class AaSessionProbe(
         }, "AaSessionProbe-stop").apply { isDaemon = true }
         lastStopThread = stopper
         stopper.start()
+    }
+
+    /**
+     * Stops our AAC player (its closed latch takes effect at once; AudioTrack/codec/focus release
+     * runs off-thread) and microphone capture (also off-thread). Safe to call repeatedly and
+     * from the main thread — never blocks on AudioTrack.write/AudioRecord/HAL teardown.
+     */
+    private fun stopPlayback() {
+        val player: AaAudioPlayer?
+        val mic: AaMicCapture?
+        synchronized(playbackLock) {
+            player = audioPlayer
+            audioPlayer = null
+            mic = micCapture
+            micCapture = null
+        }
+        runCatching { player?.stop() }
+        if (mic != null) {
+            // Per-stop thread: a blocked AudioRecord teardown must not delay another player/mic.
+            runCatching {
+                Thread({ runCatching { mic.stop() } }, "AaMicCapture-stop").apply {
+                    isDaemon = true
+                    start()
+                }
+            }.onFailure { runCatching { mic.stop() } }
+        }
     }
 
     /**
@@ -665,7 +706,7 @@ class AaSessionProbe(
                         // handleMediaWithTimestampIndication(): payload is [2-byte message id] +
                         // 8-byte big-endian Timestamp (microseconds) + raw H.264 Annex-B bytes.
                         // Slice straight out of the received payload instead of copying twice.
-                        if (payload.size > 10) {
+                        if (!halted && payload.size > 10) {
                             var ts = 0L
                             for (i in 2 until 10) ts = (ts shl 8) or (payload[i].toLong() and 0xFF)
                             val frame = payload.copyOfRange(10, payload.size)
@@ -687,7 +728,7 @@ class AaSessionProbe(
                         // feed as-is, timestamp 0, ahead of the IDR frame that follows it.
                         val chBody = bodyOf(payload)
                         logger.log("RX MEDIA_CODEC_CONFIG on MEDIA_SINK_VIDEO (${chBody.size}B)")
-                        if (chBody.isNotEmpty()) {
+                        if (!halted && chBody.isNotEmpty()) {
                             cachedCodecConfig = chBody
                             mediaExecutor.execute { videoSink?.invoke(0L, chBody) }
                         }
@@ -700,7 +741,9 @@ class AaSessionProbe(
                         // negotiates and streams fine but is silently discarded --
                         // which is the actual reason AA audio wasn't playing, not
                         // Bluetooth routing.
-                        if (phoneMediaAudio) {
+                        if (halted) {
+                            // stop() already silenced playback; drop frames arriving while draining.
+                        } else if (phoneMediaAudio) {
                             // Only PCM system sounds arrive here (music plays on the phone). Ack and drop.
                         } else if (chId == AaFraming.MSG_MEDIA_CODEC_CONFIG) {
                             val chBody = bodyOf(payload)
@@ -713,14 +756,29 @@ class AaSessionProbe(
                                 // while music was already playing) was silently killing
                                 // whatever was already playing and never resuming it,
                                 // since music doesn't resend its own config afterward.
-                                val player = audioPlayer
-                                    ?: AaAudioPlayer(context, sampleRate = 48_000, channelCount = 2, preview = config.preview).also { audioPlayer = it }
-                                audioExecutor.execute { player.setCodecConfig(chBody) }
+                                val player = synchronized(playbackLock) {
+                                    if (halted) null else audioPlayer
+                                        ?: AaAudioPlayer(context, sampleRate = 48_000, channelCount = 2, preview = config.preview).also { audioPlayer = it }
+                                }
+                                if (player != null) {
+                                    runCatching {
+                                        audioExecutor.execute {
+                                            if (!halted && !player.isClosed) player.setCodecConfig(chBody)
+                                        }
+                                    }
+                                }
                             }
                         } else if (payload.size > 10) {
                             // [2-byte message id] + 8-byte timestamp + AAC frame; slice once.
                             val pcm = payload.copyOfRange(10, payload.size)
-                            audioExecutor.execute { audioPlayer?.feed(pcm) }
+                            val player = audioPlayer
+                            if (player != null) {
+                                runCatching {
+                                    audioExecutor.execute {
+                                        if (!halted && !player.isClosed) player.feed(pcm)
+                                    }
+                                }
+                            }
                         }
                         // Audio's own MEDIA_SETUP grants max_unacked=1 same as
                         // video -- the phone sends exactly one buffer then
@@ -739,9 +797,9 @@ class AaSessionProbe(
                         logger.log("RX MICROPHONE_REQUEST open=$open")
                         val response = AaProtobuf.Writer().int(1, 0).int(2, 0).build() // status=SUCCESS, session_id=0
                         channel.sendChannelSpecific(message.channelId, AaFraming.MSG_MEDIA_MICROPHONE_REQUEST, response)
-                        if (open) {
+                        if (open && !halted) {
                             micCapture?.stop()
-                            micCapture = AaMicCapture(context) { pcm ->
+                            val capture = AaMicCapture(context) { pcm ->
                                 val payload = ByteArray(8 + pcm.size)
                                 var ts = System.nanoTime() / 1000
                                 for (i in 7 downTo 0) { payload[i] = (ts and 0xFF).toByte(); ts = ts shr 8 }
@@ -749,8 +807,16 @@ class AaSessionProbe(
                                 runCatching {
                                     channel.sendChannelSpecific(message.channelId, AaFraming.MSG_MEDIA_DATA, payload)
                                 }
-                            }.also { it.start() }
-                        } else {
+                            }
+                            val accepted = synchronized(playbackLock) {
+                                if (halted) false else { micCapture = capture; true }
+                            }
+                            if (accepted) {
+                                // start() handles its own failures and the gate makes a concurrent
+                                // stop() win; catch here too so nothing escapes the protocol loop.
+                                runCatching { capture.start() }
+                            }
+                        } else if (!open) {
                             micCapture?.stop()
                             micCapture = null
                         }
@@ -844,10 +910,7 @@ class AaSessionProbe(
             activeChannel = null
             cachedCodecConfig = null
             cachedKeyframe = null
-            micCapture?.stop()
-            micCapture = null
-            audioPlayer?.stop()
-            audioPlayer = null
+            stopPlayback()
             runCatching { socket?.close() }
             socket = null
         }

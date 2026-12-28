@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -43,6 +44,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import dev.caraalink.ui.theme.Dash
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.res.painterResource
 
 /** Settings row: checks GitHub Releases for a newer AutoDeck APK and installs it. */
 @Composable
@@ -53,28 +57,36 @@ fun UpdateRow() {
     var checking by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<UpdateChecker.Result.Failed?>(null) }
     var available by remember { mutableStateOf<UpdateChecker.Release?>(null) }
-    ListItem(
-        headlineContent = { Text(stringResource(R.string.settings_update), style = MaterialTheme.typography.bodyLarge) },
-        supportingContent = {
-            Text(
-                if (checking) stringResource(R.string.settings_update_checking)
-                else stringResource(R.string.settings_update_current, BuildConfig.VERSION_NAME),
-            )
+    DashSettingRow(
+        icon = painterResource(R.drawable.ic_refresh),
+        title = stringResource(R.string.settings_update),
+        supporting = if (checking) stringResource(R.string.settings_update_checking)
+        else stringResource(R.string.settings_update_current, BuildConfig.VERSION_NAME),
+        showDivider = true,
+        trailing = {
+            if (checking) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Dash.Teal)
+            } else {
+                Icon(
+                    painterResource(R.drawable.ic_refresh),
+                    contentDescription = null,
+                    tint = Dash.Muted,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         },
-        leadingContent = {
-            Icon(Icons.Rounded.Refresh, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-        },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clickable(enabled = !checking) {
-            checking = true
-            scope.launch {
-                when (val result = UpdateChecker.check(BuildConfig.VERSION_NAME)) {
-                    is UpdateChecker.Result.Available -> available = result.release
-                    is UpdateChecker.Result.UpToDate ->
-                        Toast.makeText(context, R.string.update_latest, Toast.LENGTH_SHORT).show()
-                    is UpdateChecker.Result.Failed -> failure = result
+        onClick = {
+            if (!checking) {
+                checking = true
+                scope.launch {
+                    when (val result = UpdateChecker.check(BuildConfig.VERSION_NAME)) {
+                        is UpdateChecker.Result.Available -> available = result.release
+                        is UpdateChecker.Result.UpToDate ->
+                            Toast.makeText(context, R.string.update_latest, Toast.LENGTH_SHORT).show()
+                        is UpdateChecker.Result.Failed -> failure = result
+                    }
+                    checking = false
                 }
-                checking = false
             }
         },
     )
@@ -108,8 +120,9 @@ fun UpdateRow() {
     }
 }
 
+/** Dialog for a known newer release: release notes, download and install. Also used by the auto-check on app open. */
 @Composable
-private fun UpdateAvailableDialog(release: UpdateChecker.Release, onDismiss: () -> Unit) {
+internal fun UpdateAvailableDialog(release: UpdateChecker.Release, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current

@@ -8,7 +8,36 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.util.Log
 import dev.caraalink.settings.AppSettings
-import java.util.concurrent.atomic.AtomicBoolean
+
+/** Cancellation-safe running state for mic capture: once cancelled, start is refused. */
+internal class CaptureGate {
+    private var running = false
+    private var cancelled = false
+
+    @Synchronized
+    fun tryStart(): Boolean {
+        if (cancelled || running) return false
+        running = true
+        return true
+    }
+
+    @Synchronized
+    fun startFailed() {
+        running = false
+    }
+
+    /** @return true when an active capture must be torn down; false if not running/already stopped. */
+    @Synchronized
+    fun cancel(): Boolean {
+        cancelled = true
+        if (!running) return false
+        running = false
+        return true
+    }
+
+    @Synchronized
+    fun canContinue(): Boolean = running && !cancelled
+}
 
 /**
  * Captures the phone's mic and streams it to [onChunk] as raw PCM, in the
@@ -33,54 +62,89 @@ class AaMicCapture(private val context: Context, private val onChunk: (ByteArray
         private const val CHUNK_BYTES = (SAMPLE_RATE / 50) * 2
     }
 
-    private val running = AtomicBoolean(false)
+    private val lock = Any()
+    private val gate = CaptureGate()
     private var thread: Thread? = null
     private var record: AudioRecord? = null
 
     @SuppressLint("MissingPermission") // caller is responsible for RECORD_AUDIO having been granted
     fun start() {
-        if (!running.compareAndSet(false, true)) return
-        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-        if (AppSettings.aaAudioRoute(context) == AppSettings.AaAudioRoute.DEVICE_ONLY) {
-            runCatching { audioManager?.stopBluetoothSco() }
-            runCatching { audioManager?.isBluetoothScoOn = false }
-        }
-        val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        if (minBuf <= 0) {
-            Log.w(TAG, "getMinBufferSize failed: $minBuf")
-            running.set(false)
-            return
-        }
-        val rec = AudioRecord(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-            minBuf.coerceAtLeast(CHUNK_BYTES * 4),
-        )
-        if (rec.state != AudioRecord.STATE_INITIALIZED) {
-            Log.w(TAG, "AudioRecord init failed")
-            rec.release()
-            running.set(false)
-            return
-        }
-        record = rec
-        rec.startRecording()
-        thread = Thread({
-            val buf = ByteArray(CHUNK_BYTES)
-            while (running.get()) {
-                val n = rec.read(buf, 0, buf.size)
-                if (n > 0) onChunk(if (n == buf.size) buf.copyOf() else buf.copyOf(n))
+        synchronized(lock) {
+            // stop() may have already run while this start was being scheduled.
+            if (!gate.tryStart()) return
+            var rec: AudioRecord? = null
+            try {
+                val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                if (AppSettings.aaAudioRoute(context) == AppSettings.AaAudioRoute.DEVICE_ONLY) {
+                    runCatching { audioManager?.stopBluetoothSco() }
+                    runCatching { audioManager?.isBluetoothScoOn = false }
+                }
+                val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                if (minBuf <= 0) {
+                    Log.w(TAG, "getMinBufferSize failed: $minBuf")
+                    gate.startFailed()
+                    return
+                }
+                val r = AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    minBuf.coerceAtLeast(CHUNK_BYTES * 4),
+                )
+                rec = r
+                if (r.state != AudioRecord.STATE_INITIALIZED) {
+                    Log.w(TAG, "AudioRecord init failed")
+                    runCatching { r.release() }
+                    rec = null
+                    gate.startFailed()
+                    return
+                }
+                r.startRecording()
+                record = r
+                val t = Thread({
+                    val buf = ByteArray(CHUNK_BYTES)
+                    while (gate.canContinue()) {
+                        val n = try {
+                            r.read(buf, 0, buf.size)
+                        } catch (e: Throwable) {
+                            // stop() may release the record while this thread is entering read().
+                            Log.d(TAG, "mic read stopped: ${e.javaClass.simpleName}")
+                            break
+                        }
+                        if (n > 0) runCatching { onChunk(if (n == buf.size) buf.copyOf() else buf.copyOf(n)) }
+                    }
+                }, "AaMicCapture").apply { isDaemon = true }
+                t.start()
+                thread = t
+            } catch (t: Throwable) {
+                // AudioRecord/AudioManager failures must not escape to the protocol/executor thread
+                // or leave a half-started record behind.
+                Log.w(TAG, "mic start failed", t)
+                thread?.let { runCatching { it.interrupt() } }
+                thread = null
+                record = null
+                gate.startFailed()
+                rec?.let { r ->
+                    runCatching { r.stop() }
+                    runCatching { r.release() }
+                }
             }
-        }, "AaMicCapture").apply { isDaemon = true; start() }
+        }
     }
 
     fun stop() {
-        if (!running.compareAndSet(true, false)) return
-        thread?.interrupt()
-        thread = null
-        runCatching { record?.stop() }
-        runCatching { record?.release() }
-        record = null
+        val t: Thread?
+        val rec: AudioRecord?
+        synchronized(lock) {
+            if (!gate.cancel()) return
+            t = thread
+            thread = null
+            rec = record
+            record = null
+        }
+        t?.interrupt()
+        runCatching { rec?.stop() }
+        runCatching { rec?.release() }
     }
 }

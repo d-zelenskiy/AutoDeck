@@ -50,7 +50,13 @@ internal fun CarPill(text: String, selected: Boolean, onClick: () -> Unit, icon:
 
 /** Centered spinner or message for empty states. */
 @Composable
-internal fun FautoPlaceholder(text: String, loading: Boolean, modifier: Modifier = Modifier, icon: ImageVector? = null) {
+internal fun FautoPlaceholder(
+    text: String,
+    loading: Boolean,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    action: (@Composable () -> Unit)? = null,
+) {
     Column(modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center) {
         when {
@@ -59,5 +65,9 @@ internal fun FautoPlaceholder(text: String, loading: Boolean, modifier: Modifier
         }
         Spacer(Modifier.height(20.dp))
         Text(text, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (action != null) {
+            Spacer(Modifier.height(20.dp))
+            action()
+        }
     }
 }

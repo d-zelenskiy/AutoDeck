@@ -20,7 +20,7 @@ object AppLocale {
     const val SYSTEM = "system"
 
     /** Supported tags, in the order the settings dialog shows them. */
-    val choices = listOf(SYSTEM, "ru", "en", "ar")
+    val choices = listOf(SYSTEM, "ru", "en")
 
     private fun prefs(context: Context) =
         context.getSharedPreferences("${context.packageName}_preferences", Context.MODE_PRIVATE)

@@ -99,8 +99,13 @@ class UpdateCheckerTest {
         assertEquals("v0.2.0-alpha.7", alpha!!.tag)
         assertEquals("https://github.com/d-zelenskiy/AutoDeck/releases/download/v0.2.0-alpha.7/AutoDeck-alpha.apk", alpha.apkUrl)
         assertTrue(UpdateChecker.isNewer(alpha.version, "0.2.0-alpha.6"))
-        assertTrue(UpdateChecker.isPrereleaseBuild("0.2.0-alpha.7"))
+        assertTrue(UpdateChecker.isPrereleaseBuild("0.2.0-alpha.9"))
+        assertTrue(UpdateChecker.isPrereleaseBuild("0.2.0-alpha.9-dirty"))
+        assertTrue(UpdateChecker.isNewer("0.2.0-alpha.10", "0.2.0-alpha.9-dirty"))
+        assertTrue(UpdateChecker.isPrereleaseTag("v0.2.0-alpha.10"))
         assertFalse(UpdateChecker.isPrereleaseBuild("0.2.0"))
+        assertFalse(UpdateChecker.isPrereleaseTag("v0.1.4"))
+        assertTrue(UpdateChecker.RELEASES_URL.endsWith("/releases"))
     }
 
     @Test fun picksHighestStableVersionFromFeed() {

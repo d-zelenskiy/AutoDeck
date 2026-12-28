@@ -1,0 +1,4 @@
+Ayan Material Icon Pack
+Source: https://github.com/naveenccmsd/Ayan
+Selected Ayan SVG glyphs were converted to Android VectorDrawable XML for the built-in Ayan app icon pack in AutoDeck.
+See the upstream repository for credits and licensing information.

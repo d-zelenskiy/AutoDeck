@@ -14,7 +14,7 @@ import java.net.URL
  */
 object UpdateChecker {
     const val REPO = "d-zelenskiy/AutoDeck"
-    const val RELEASES_URL = "https://github.com/$REPO/releases/latest"
+    const val RELEASES_URL = "https://github.com/$REPO/releases"
     /**
      * Public Atom feed: unlike api.github.com it has no anonymous 60 req/hour/IP limit,
      * so update checks never fail with 403 when the shared IP is rate-limited.
@@ -27,8 +27,6 @@ object UpdateChecker {
     private val CONTENT_REGEX = Regex("""<content[^>]*>(.*?)</content>""", RegexOption.DOT_MATCHES_ALL)
     /** Stable tags only: skips pre-releases such as `v0.1.3-alpha.7`. */
     private val STABLE_TAG_REGEX = Regex("""^[vV]?\d+(\.\d+)+$""")
-    /** Alpha/beta pre-release tags (used only when the installed build is itself a pre-release). */
-    private val PRERELEASE_TAG_REGEX = Regex("""^[vV]?\d+(\.\d+)+-(alpha|beta|rc)(\.\d+)?$""")
 
     data class Release(
         val tag: String,
@@ -64,7 +62,8 @@ object UpdateChecker {
         val core = noBuild.substringBefore('-')
         if (core.isEmpty()) return null
         val parts = core.split('.').map { it.toIntOrNull() ?: return null }
-        val pre = noBuild.substringAfter('-', "").ifEmpty { null }
+        // A local "-dirty" working-tree suffix is not part of the version ordering.
+        val pre = noBuild.substringAfter('-', "").ifEmpty { null }?.substringBefore("-dirty")?.ifEmpty { null }
         return parts to pre
     }
 
@@ -175,7 +174,7 @@ object UpdateChecker {
         val content = CONTENT_REGEX.find(entry)?.groupValues?.get(1).orEmpty()
         val notes = stripHtml(unescapeXml(unescapeXml(content)))
         val version = tag.removePrefix("v").removePrefix("V").trim()
-        val asset = if (PRERELEASE_TAG_REGEX.matches(tag)) "AutoDeck-alpha.apk" else "AutoDeck.apk"
+        val asset = if (isPrereleaseTag(tag)) "AutoDeck-alpha.apk" else "AutoDeck.apk"
         val apkUrl = "https://github.com/$REPO/releases/download/$tag/$asset"
         return Release(tag, version, notes, apkUrl, pageUrl)
     }
@@ -186,14 +185,17 @@ object UpdateChecker {
      */
     fun parseFeed(xml: String, includePrereleases: Boolean = false): Release? {
         val eligible = parseFeedReleases(xml).filter {
-            STABLE_TAG_REGEX.matches(it.tag) || (includePrereleases && PRERELEASE_TAG_REGEX.matches(it.tag))
+            STABLE_TAG_REGEX.matches(it.tag) || (includePrereleases && isPrereleaseTag(it.tag))
         }
         return eligible.reduceOrNull { best, r -> if (isNewer(r.version, best.version)) r else best }
     }
 
+    /** True for pre-release versions/tags such as `0.2.0-alpha.9` or `v0.2.0-beta.2-dirty`. */
+    fun isPrereleaseTag(tag: String): Boolean = versionParts(tag)?.second != null
+
     /** True for an alpha/beta build installed from a pre-release tag (version name carries the suffix). */
     fun isPrereleaseBuild(version: String = BuildConfig.VERSION_NAME): Boolean =
-        PRERELEASE_TAG_REGEX.matches(version.trim())
+        isPrereleaseTag(version.trim())
 
     suspend fun check(current: String = BuildConfig.VERSION_NAME): Result = withContext(Dispatchers.IO) {
         try {
@@ -235,10 +237,16 @@ object UpdateChecker {
     }
 
     /** Downloads [url] to [dest] (replacing it), following GitHub's asset redirects. */
-    suspend fun download(url: String, dest: File): File = withContext(Dispatchers.IO) {
+    suspend fun download(
+        url: String,
+        dest: File,
+        isPrerelease: Boolean = url.contains("AutoDeck-alpha.apk"),
+    ): File = withContext(Dispatchers.IO) {
         dest.parentFile?.mkdirs()
         val tmp = File(dest.parentFile, dest.name + ".part")
-        val candidates = listOf(url, LATEST_APK_URL).distinct()
+        // The stable latest URL must never be a fallback for a pre-release build: it would install
+        // an older stable APK over a newer alpha.
+        val candidates = if (isPrerelease) listOf(url) else listOf(url, LATEST_APK_URL).distinct()
         var lastError: Exception? = null
         for (candidate in candidates) {
             var current = URL(candidate)

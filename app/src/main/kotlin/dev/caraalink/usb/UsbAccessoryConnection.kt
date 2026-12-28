@@ -40,15 +40,18 @@ class UsbAccessoryConnection private constructor(
         fun isQdLink(accessory: UsbAccessory): Boolean =
             accessory.manufacturer == QDLINK_MANUFACTURER && accessory.model == QDLINK_MODEL
 
-        /** True while a supported car head unit is physically attached over USB (not just granted). */
-        fun isHeadUnitAttached(context: Context): Boolean {
-            val manager = context.getSystemService(Context.USB_SERVICE) as? UsbManager ?: return false
+        /** The attached supported head unit, if any (not just granted). */
+        fun headUnitAccessory(context: Context): UsbAccessory? {
+            val manager = context.getSystemService(Context.USB_SERVICE) as? UsbManager ?: return null
             @Suppress("DEPRECATION")
-            val attached = manager.accessoryList ?: return false
-            return attached.any { accessory ->
+            val attached = manager.accessoryList ?: return null
+            return attached.firstOrNull { accessory ->
                 (accessory.manufacturer == CARBIT_MANUFACTURER && accessory.model == CARBIT_MODEL) || isQdLink(accessory)
             }
         }
+
+        /** True while a supported car head unit is physically attached over USB (not just granted). */
+        fun isHeadUnitAttached(context: Context): Boolean = headUnitAccessory(context) != null
 
         /**
          * Crash seen on real hardware (claude/roadmap.md): UsbManager.openAccessory()

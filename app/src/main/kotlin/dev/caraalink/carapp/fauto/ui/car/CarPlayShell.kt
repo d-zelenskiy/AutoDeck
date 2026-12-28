@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,8 +48,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -62,6 +66,7 @@ import dev.caraalink.carapp.templates.LocalMapDock
 import dev.caraalink.carapp.templates.mapDockHeight
 import dev.caraalink.carapp.templates.mapDockReserve
 import dev.caraalink.carapp.fauto.ui.theme.LocalCarDimens
+import dev.caraalink.carapp.fauto.ui.theme.LocalCarIconShape
 
 /**
  * "CarPlay": AARE's third layout, matching `CarUI/carplay-style.html`. Unlike Classic/Dusk it does
@@ -109,7 +114,8 @@ private object Cp {
                 pairs[(app.id.hashCode() and 0x7fffffff) % pairs.size]
             }
         }
-        return Brush.linearGradient(listOf(a, b))
+        // Darken bright brand gradients so white monochrome glyphs stay legible at a glance.
+        return Brush.linearGradient(listOf(lerp(a, Color(0xFF0E1014), 0.30f), lerp(b, Color(0xFF0E1014), 0.55f)))
     }
 }
 
@@ -138,8 +144,38 @@ internal fun CarPlayShell(
     modifier: Modifier = Modifier,
 ) {
     val onRight = state.railOnRight
+    val settingsChrome = CarSettingsChrome(
+        cardFill = Cp.glass,
+        cardBorder = Cp.glassLine,
+        tileFill = Cp.tile,
+        tileBorder = Cp.tileLine,
+        text = Cp.text,
+        muted = Cp.muted,
+        divider = Cp.glassLine,
+        accent = Cp.text,
+        selectedFill = Cp.playBg,
+        selectedContent = Cp.playFg,
+        selectedBorder = null,
+        selectedBorderWidth = 0.dp,
+        switchOnTrack = Cp.playBg,
+        switchOnThumb = Cp.playFg,
+        switchOffTrack = Cp.tile,
+        switchOffBorder = Cp.tileLine,
+        switchOffThumb = Cp.text,
+        warnFill = Color(0xFFFFB547).copy(alpha = 0.20f),
+        warnContent = Color(0xFFFFD58A),
+        dialogFill = Color(0xFF171A2E),
+        cardRadius = 30.dp,
+        gutter = 14.dp,
+        showSidebar = false,
+    )
     MaterialTheme(colorScheme = colorSchemeFor(DuskPaletteForCp)) {
-        CompositionLocalProvider(LocalCarDimens provides LocalCarDimens.current.copy(cardRadius = 30.dp, gutter = 14.dp)) {
+        CompositionLocalProvider(
+            LocalCarDimens provides LocalCarDimens.current.copy(cardRadius = 30.dp, gutter = 14.dp),
+            LocalCarSettingsChrome provides settingsChrome,
+            LocalCarSettingsCaps provides CarPlayCaps,
+            LocalContentColor provides MaterialTheme.colorScheme.onBackground,
+        ) {
             Box(Modifier.fillMaxSize().cpBackground().padding(14.dp).then(modifier)) {
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     val dock: @Composable () -> Unit = { CarPlayDock(state, actions) }
@@ -171,7 +207,7 @@ internal fun CarPlayShell(
                                 if (showMini && !dockOnMap) CarPlayMiniPlayer(state, actions, Modifier.align(Alignment.CenterHorizontally))
                             }
                             overlay(Modifier.align(Alignment.BottomCenter))
-                            NoticeOverlay(state, actions, Modifier.align(Alignment.TopCenter))
+                            NoticeOverlay(state, actions, Modifier.align(Alignment.TopCenter).padding(top = noticeOverlayTopInset(state)))
                             CallOverlay(state, actions, Modifier.align(Alignment.TopCenter))
                         }
                     }
@@ -203,7 +239,7 @@ private fun CpCard(modifier: Modifier, radius: Int = 36, padding: Int = 0, onCli
 @Composable
 private fun CarPlayDock(state: CarUiState, actions: CarActions) {
     val current = (state.screen as? CarScreen.App)?.appId
-    val recents = state.recentAppIds.mapNotNull { state.app(it) }.filter { it.id != current }.distinctBy { it.id }.take(3)
+    val recents = state.recentAppIds.mapNotNull { state.app(it) }.filter { it.id != current }.distinctBy { it.id }.take(2)
     Column(
         Modifier.fillMaxHeight().width(118.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -225,7 +261,7 @@ private fun CarPlayDock(state: CarUiState, actions: CarActions) {
             Modifier.size(92.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f))
                 .border(1.5.dp, Color.White.copy(alpha = 0.28f), CircleShape).clickable { actions.openLauncher() },
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Rounded.Home, stringResource(R.string.dash_menu_home), tint = Cp.text, modifier = Modifier.size(40.dp)) }
+        ) { CarGlyph("home", stringResource(R.string.dash_menu_home), Cp.text, Modifier.size(40.dp)) }
     }
 }
 
@@ -254,14 +290,18 @@ private fun CpStatus(state: CarUiState) {
 /** A colorful squircle app tile: the real icon over a per-app gradient, like the mockup's `.sq`/`.dk`. */
 @Composable
 private fun CpTile(app: CarAppEntry, sizeDp: Int, radiusDp: Int, onClick: (() -> Unit)? = null) {
-    val shape = RoundedCornerShape(radiusDp.dp)
+    val shape = LocalCarIconShape.current
     Box(
         Modifier.size(sizeDp.dp).clip(shape).background(Cp.tileBrush(app))
             .let { if (onClick != null) it.clickable(onClick = onClick) else it },
         contentAlignment = Alignment.Center,
     ) {
         val icon = app.icon
-        if (icon != null) Image(icon.asImageBitmap(), app.label, Modifier.size((sizeDp * 0.62f).dp).clip(RoundedCornerShape((radiusDp * 0.5f).dp)), contentScale = ContentScale.Crop)
+        if (icon != null) Image(
+            icon.asImageBitmap(), app.label, Modifier.size(sizeDp.dp),
+            contentScale = ContentScale.Crop,
+            colorFilter = if (app.monochromeIcon) ColorFilter.tint(Color.White, BlendMode.SrcIn) else null,
+        )
         else Text(app.label.take(1), style = MaterialTheme.typography.headlineSmall, color = Color.White, fontWeight = FontWeight.Bold)
     }
 }
@@ -312,24 +352,30 @@ private fun CarPlayNowPlaying(state: CarUiState, actions: CarActions, modifier: 
     val np = state.nowPlaying
     val media = state.app(np?.appId ?: state.activeMediaAppId)
     CpCard(modifier, padding = 22, onClick = { media?.let(actions::openApp) ?: actions.openLauncher() }) {
-        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            // Album art (or a gradient placeholder with a note).
-            val artShape = RoundedCornerShape(26.dp)
-            if (np?.art != null) {
-                Image(np.art.asImageBitmap(), null, Modifier.size(132.dp).clip(artShape), contentScale = ContentScale.Crop)
-            } else {
-                Box(Modifier.size(132.dp).clip(artShape).background(Brush.linearGradient(listOf(Color(0xFFFF7A59), Color(0xFF4A6BFF)))), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.MusicNote, null, tint = Color.White, modifier = Modifier.size(52.dp))
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val compact = maxHeight < 290.dp
+            val art = if (compact) 68.dp else 132.dp
+            val play = if (compact) 54 else 72
+            val side = if (compact) 44 else 56
+            val artShape = RoundedCornerShape(if (compact) 18.dp else 26.dp)
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                // Album art (or a gradient placeholder with a note).
+                if (np?.art != null) {
+                    Image(np.art.asImageBitmap(), null, Modifier.size(art).clip(artShape), contentScale = ContentScale.Crop)
+                } else {
+                    Box(Modifier.size(art).clip(artShape).background(Brush.linearGradient(listOf(Color(0xFFFF7A59), Color(0xFF4A6BFF)))), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.MusicNote, null, tint = Color.White, modifier = Modifier.size(art * 0.4f))
+                    }
                 }
-            }
-            Spacer(Modifier.height(14.dp))
-            Text(np?.title ?: media?.label ?: stringResource(R.string.media_nothing_playing), style = MaterialTheme.typography.titleLarge, color = Cp.text, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(np?.subtitle ?: "", style = MaterialTheme.typography.bodyLarge, color = Cp.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(16.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                CpRound(Icons.Rounded.SkipPrevious, stringResource(R.string.media_action_previous), 56, filled = false) { actions.mediaPrevious() }
-                CpRound(if (np?.playing == true) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, stringResource(R.string.media_action_play_pause), 72, filled = true) { actions.mediaPlayPause() }
-                CpRound(Icons.Rounded.SkipNext, stringResource(R.string.media_action_next), 56, filled = false) { actions.mediaNext() }
+                Spacer(Modifier.height(if (compact) 8.dp else 14.dp))
+                Text(np?.title ?: media?.label ?: stringResource(R.string.media_nothing_playing), style = MaterialTheme.typography.titleLarge, color = Cp.text, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(np?.subtitle ?: "", style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge, color = Cp.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 18.dp)) {
+                    CpRound(Icons.Rounded.SkipPrevious, stringResource(R.string.media_action_previous), side, filled = false) { actions.mediaPrevious() }
+                    CpRound(if (np?.playing == true) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, stringResource(R.string.media_action_play_pause), play, filled = true) { actions.mediaPlayPause() }
+                    CpRound(Icons.Rounded.SkipNext, stringResource(R.string.media_action_next), side, filled = false) { actions.mediaNext() }
+                }
             }
         }
     }
@@ -353,18 +399,22 @@ private fun CarPlaySuggestions(state: CarUiState, actions: CarActions, modifier:
     val mediaApp = state.app(state.activeMediaAppId)?.takeIf { m -> m.id != nav?.id && m.id != phone?.id }
     val picks = listOfNotNull(nav, phone, mediaApp).take(3)
     CpCard(modifier, padding = 22) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text(stringResource(R.string.dash_suggested), style = MaterialTheme.typography.labelLarge, color = Cp.muted)
-            if (picks.isEmpty()) {
-                Text(stringResource(R.string.media_nothing_playing), style = MaterialTheme.typography.bodyMedium, color = Cp.muted)
-            } else picks.forEach { app ->
-                Row(
-                    Modifier.fillMaxWidth().clickable { actions.openApp(app) },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CpTile(app, 56, 18)
-                    Spacer(Modifier.width(16.dp))
-                    Text(app.label, style = MaterialTheme.typography.titleMedium, color = Cp.text, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val gap = if (maxHeight < 210.dp) 8.dp else 14.dp
+            val rowH = ((maxHeight - 28.dp - gap * 3) / 3).coerceIn(32.dp, 56.dp)
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(gap)) {
+                Text(stringResource(R.string.dash_suggested), style = MaterialTheme.typography.labelLarge, color = Cp.muted)
+                if (picks.isEmpty()) {
+                    Text(stringResource(R.string.dash_no_suggestions), style = MaterialTheme.typography.bodyMedium, color = Cp.muted)
+                } else picks.forEach { app ->
+                    Row(
+                        Modifier.fillMaxWidth().height(rowH).clickable { actions.openApp(app) },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CpTile(app, rowH.value.toInt(), (rowH.value * 0.32f).toInt())
+                        Spacer(Modifier.width(16.dp))
+                        Text(app.label, style = MaterialTheme.typography.titleMedium, color = Cp.text, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
@@ -380,7 +430,7 @@ private fun CarPlayLauncher(state: CarUiState, actions: CarActions, modifier: Mo
     val pages = if (state.apps.isEmpty()) listOf(emptyList()) else state.apps.chunked(perPage)
     val pager = rememberPagerState(pageCount = { pages.size })
     Box(modifier) {
-        CpPill(stringResource(R.string.nav_dashboard_where_to), Icons.Rounded.GridView, Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp)) { actions.goHome() }
+        CpPill(stringResource(R.string.dash_dashboard), Icons.Rounded.GridView, Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp)) { actions.goHome() }
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { pageIndex ->
             CarPlayGridPage(pages[pageIndex], actions, Modifier.fillMaxSize().padding(top = 56.dp, bottom = 36.dp))
         }
@@ -403,7 +453,7 @@ private fun CarPlayGridPage(apps: List<CarAppEntry>, actions: CarActions, modifi
     BoxWithConstraints(modifier) {
         val cols = 4
         val gap = 16.dp
-        val tile = ((maxWidth - gap * (cols - 1)) / cols).coerceAtMost((maxHeight - gap) / 2 - 36.dp)
+        val tile = ((maxWidth - gap * (cols - 1)) / cols).coerceAtMost((maxHeight - gap) / 2 - 42.dp)
         val rows = apps.chunked(cols)
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(gap), horizontalAlignment = Alignment.CenterHorizontally) {
             rows.forEach { row ->

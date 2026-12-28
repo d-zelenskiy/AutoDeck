@@ -6,9 +6,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +19,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -30,6 +36,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -49,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -103,9 +111,39 @@ internal fun CockpitShell(
     modifier: Modifier = Modifier,
 ) {
     var dockOpen by remember { mutableStateOf(true) }
+    val settingsChrome = CarSettingsChrome(
+        cardFill = Co.card,
+        cardBorder = Co.glassLine,
+        tileFill = Co.tile,
+        tileBorder = Co.glassLine,
+        text = Co.text,
+        muted = Co.muted,
+        divider = Co.glassLine,
+        accent = Co.accent,
+        selectedFill = Co.accent,
+        selectedContent = Co.onAccent,
+        selectedBorder = null,
+        selectedBorderWidth = 0.dp,
+        switchOnTrack = Co.accent,
+        switchOnThumb = Co.onAccent,
+        switchOffTrack = Co.tile,
+        switchOffBorder = Co.glassLine,
+        switchOffThumb = Co.text,
+        warnFill = Color(0xFFFFB547).copy(alpha = 0.18f),
+        warnContent = Color(0xFFFFC56B),
+        dialogFill = Co.card,
+        cardRadius = 28.dp,
+        gutter = 14.dp,
+        showSidebar = false,
+    )
     // A dark Material scheme so stray MaterialTheme children (overlays, notices) read on the backdrop.
     MaterialTheme(colorScheme = colorSchemeFor(paletteFor(dev.caraalink.carapp.fauto.Settings.STYLE_MIDNIGHT))) {
-        CompositionLocalProvider(LocalCarDimens provides LocalCarDimens.current.copy(cardRadius = 28.dp, gutter = 14.dp)) {
+        CompositionLocalProvider(
+            LocalCarDimens provides LocalCarDimens.current.copy(cardRadius = 28.dp, gutter = 14.dp),
+            LocalCarSettingsChrome provides settingsChrome,
+            LocalCarSettingsCaps provides CockpitCaps,
+            LocalContentColor provides MaterialTheme.colorScheme.onBackground,
+        ) {
             Box(Modifier.fillMaxSize().cockpitBackground().padding(14.dp).then(modifier)) {
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     if (dockOpen) CockpitDock(state, actions) { dockOpen = false }
@@ -122,7 +160,7 @@ internal fun CockpitShell(
                             }
                         }
                         overlay(Modifier.align(Alignment.BottomCenter))
-                        NoticeOverlay(state, actions, Modifier.align(Alignment.TopCenter))
+                        NoticeOverlay(state, actions, Modifier.align(Alignment.TopCenter).padding(top = noticeOverlayTopInset(state)))
                         CallOverlay(state, actions, Modifier.align(Alignment.TopCenter))
                     }
                 }
@@ -137,52 +175,67 @@ internal fun CockpitShell(
 private fun CockpitDock(state: CarUiState, actions: CarActions, onCollapse: () -> Unit) {
     val onDashboard = state.screen == CarScreen.Dashboard
     val onLauncher = state.screen == CarScreen.Launcher
-    Column(
+    val nav = state.navApp()
+    val media = state.app(state.activeMediaAppId) ?: state.apps.firstOrNull { it.kind == CarAppKind.MEDIA }
+    val phone = state.apps.firstOrNull { it.kind == CarAppKind.PHONE }
+    fun on(app: CarAppEntry?) = app != null && state.screen == CarScreen.App(app.id)
+    BoxWithConstraints(
         Modifier.fillMaxHeight().width(104.dp).clip(RoundedCornerShape(28.dp))
-            .background(Co.dock).border(1.dp, Co.glassLine, RoundedCornerShape(28.dp))
-            .padding(vertical = 18.dp, horizontal = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .background(Co.dock).border(1.dp, Co.glassLine, RoundedCornerShape(28.dp)),
     ) {
-        // Brand badge + clock.
-        Box(
-            Modifier.size(52.dp).clip(RoundedCornerShape(16.dp))
-                .background(Brush.linearGradient(listOf(Co.cyan, Color(0xFF4F46E5)))),
-            contentAlignment = Alignment.Center,
-        ) { Text("F", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black) }
-        Clock()
+        // Fixed brand/clock/collapse and gaps need ~258 dp; share the rest among the 5 nav buttons so
+        // the dock fits short (540 dp logical) car screens instead of clipping its bottom.
+        val navSize = ((maxHeight - 258.dp) / 5).coerceIn(40.dp, 62.dp)
+        Column(
+            Modifier.fillMaxSize().padding(vertical = 18.dp, horizontal = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            // Brand/home badge + clock: the top affordance is a real Home button.
+            val homeShape = RoundedCornerShape(16.dp)
+            Box(
+                Modifier.size(52.dp).clip(homeShape)
+                    .background(Brush.linearGradient(listOf(Co.cyan, Color(0xFF4F46E5))))
+                    .carFocusHighlight(homeShape)
+                    .clickable(onClickLabel = stringResource(R.string.dash_menu_home)) { actions.goHome() },
+                contentAlignment = Alignment.Center,
+            ) {
+                CarGlyph("home", stringResource(R.string.dash_menu_home), Color.White, Modifier.size(30.dp))
+            }
+            Clock()
 
-        Spacer(Modifier.weight(1f))
-        CockpitNav(Icons.Rounded.GridView, stringResource(R.string.dash_menu_home), active = onDashboard) { actions.goHome() }
-        CockpitNav(Icons.Rounded.Navigation, stringResource(R.string.dash_nav), active = false) {
-            state.navApp()?.let { actions.openApp(it) }
-        }
-        CockpitNav(Icons.Rounded.MusicNote, stringResource(R.string.dash_media), active = false) {
-            state.app(state.activeMediaAppId)?.let { actions.openApp(it) } ?: actions.openLauncher()
-        }
-        CockpitNav(Icons.Rounded.Call, stringResource(R.string.common_call), active = false) {
-            state.apps.firstOrNull { it.kind == CarAppKind.PHONE }?.let { actions.openApp(it) }
-        }
-        CockpitNav(Icons.Rounded.Apps, stringResource(R.string.dash_menu_apps), active = onLauncher) { actions.openLauncher() }
-        Spacer(Modifier.weight(1f))
+            Spacer(Modifier.weight(1f))
+            CockpitNav("home", stringResource(R.string.dash_menu_home), onDashboard, navSize) { actions.goHome() }
+            CockpitNav("navigate", stringResource(R.string.dash_nav), on(nav), navSize) {
+                nav?.let { actions.openApp(it) }
+            }
+            CockpitNav("music", stringResource(R.string.dash_media), on(media), navSize) {
+                media?.let { actions.openApp(it) } ?: actions.openLauncher()
+            }
+            CockpitNav("phone", stringResource(R.string.common_call), on(phone), navSize) {
+                phone?.let { actions.openApp(it) }
+            }
+            CockpitNav("apps", stringResource(R.string.dash_menu_apps), onLauncher, navSize) { actions.openLauncher() }
+            Spacer(Modifier.weight(1f))
 
-        // Collapse the dock to the edge handle.
-        Box(
-            Modifier.size(48.dp).clip(CircleShape).background(Co.tile).clickable(onClick = onCollapse),
-            contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Rounded.ChevronLeft, stringResource(R.string.common_dismiss), tint = Co.muted, modifier = Modifier.size(24.dp)) }
+            // Collapse the dock to the edge handle.
+            Box(
+                Modifier.size(48.dp).clip(CircleShape).background(Co.tile).clickable(onClick = onCollapse),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Rounded.ChevronLeft, stringResource(R.string.common_dismiss), tint = Co.muted, modifier = Modifier.size(24.dp)) }
+        }
     }
 }
 
 @Composable
-private fun CockpitNav(icon: ImageVector, label: String, active: Boolean, onClick: () -> Unit) {
+private fun CockpitNav(glyph: String, label: String, active: Boolean, size: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
     Box(
-        Modifier.size(62.dp).clip(CircleShape)
+        Modifier.size(size).clip(CircleShape)
             .background(if (active) Co.accent else Co.tile)
             .border(1.dp, if (active) Color.Transparent else Co.glassLine, CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, label, tint = if (active) Co.onAccent else Co.text, modifier = Modifier.size(28.dp)) }
+    ) { CarGlyph(glyph, label, if (active) Co.onAccent else Co.text, Modifier.size((size.value * 0.48f).dp)) }
 }
 
 /** The collapsed 8px edge handle with a soft cyan indicator; tap to bring the dock back. */
@@ -261,34 +314,31 @@ private fun CockpitNowPlaying(state: CarUiState, actions: CarActions, modifier: 
 
 // ---------------------------------------------------------------- launcher
 
-/** A CarPlay-style grid of squircle app tiles. */
+/** A full-screen CarPlay-style grid of squircle app tiles; scrolls when there are more apps. */
 @Composable
 private fun CockpitLauncher(state: CarUiState, actions: CarActions, modifier: Modifier) {
-    androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
-        val cols = 4
-        val gap = 20.dp
-        val tile = ((maxWidth - gap * (cols - 1)) / cols).coerceAtMost(132.dp)
-        Column(
-            Modifier.fillMaxSize().padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(gap),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            state.apps.chunked(cols).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    row.forEach { app ->
-                        Column(
-                            Modifier.width(tile).clickable { actions.openApp(app) },
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Box(
-                                Modifier.size(tile).clip(RoundedCornerShape(tile * 0.26f)).background(Co.card).border(1.dp, Co.glassLine, RoundedCornerShape(tile * 0.26f)),
-                                contentAlignment = Alignment.Center,
-                            ) { AppIcon(app, (tile.value * 0.5f).toInt()) }
-                            Spacer(Modifier.height(10.dp))
-                            Text(app.label, style = MaterialTheme.typography.labelLarge, color = Co.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 132.dp),
+        modifier = modifier,
+        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        items(state.apps, key = { it.id }) { app ->
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).clickable { actions.openApp(app) }.padding(4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1f)) {
+                    val shape = dev.caraalink.carapp.fauto.ui.theme.LocalCarIconShape.current
+                    val tileSize = minOf(maxWidth, maxHeight).value.toInt()
+                    Box(
+                        Modifier.fillMaxSize().clip(shape).background(Co.card).border(1.dp, Co.glassLine, shape),
+                        contentAlignment = Alignment.Center,
+                    ) { AppIcon(app, tileSize) }
                 }
+                Spacer(Modifier.height(10.dp))
+                Text(app.label, style = MaterialTheme.typography.labelLarge, color = Co.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

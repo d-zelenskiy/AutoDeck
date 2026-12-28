@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -59,6 +60,7 @@ import dev.caraalink.carapp.templates.CarKeyboard
 import dev.caraalink.carapp.templates.CarTextField
 import dev.caraalink.carapp.templates.KeyboardMode
 import dev.caraalink.carapp.templates.KeyboardSink
+import dev.caraalink.ui.AppPermissions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -75,6 +77,11 @@ internal fun MessagingScreen(app: CarAppEntry, driving: Boolean, host: Messaging
     val context = LocalContext.current
     LaunchedEffect(Unit) { CarNotificationListener.rebind(context) }
     val changes by CarNotificationListener.changes.collectAsState()
+    LaunchedEffect(changes) {
+        if (CarNotificationListener.accessGranted(context) && CarNotificationListener.instance == null) {
+            CarNotificationListener.rebind(context)
+        }
+    }
     val listener = CarNotificationListener.instance
     val conversations by produceState<List<Conversation>?>(null, changes, app.packageName, listener) {
         value = listener?.let { l -> withContext(Dispatchers.IO) { l.conversations(app.packageName) } }
@@ -105,7 +112,15 @@ internal fun MessagingScreen(app: CarAppEntry, driving: Boolean, host: Messaging
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 !CarNotificationListener.accessGranted(context) ->
-                    Placeholder(stringResource(R.string.msg_no_access), loading = false, icon = Icons.Rounded.Forum)
+                    Placeholder(
+                        stringResource(R.string.msg_no_access), loading = false, icon = Icons.Rounded.Forum,
+                        action = {
+                            Pill(
+                                stringResource(R.string.permission_open_notification_access), selected = true,
+                                onClick = { AppPermissions.openNotificationAccess(context) },
+                            )
+                        },
+                    )
                 // Access granted, listener not bound (yet): nothing to show, it reconnects.
                 listener == null -> Placeholder(stringResource(R.string.msg_listener_not_ready), loading = false, icon = Icons.Rounded.Forum)
                 conversations == null -> Placeholder(stringResource(R.string.common_loading), loading = true)
@@ -218,10 +233,13 @@ private fun ReplyView(c: Conversation, onSent: (Boolean) -> Unit, onCancel: () -
             override fun hide() = onCancel()
         }
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
-        CarTextField(draft, stringResource(R.string.msg_reply_hint, c.title), editing = true, onFocus = {}, onClear = { draft = "" }, leadingIcon = null)
-        Spacer(Modifier.weight(1f))
-        CarKeyboard(KeyboardMode.Text, sink, Icons.AutoMirrored.Rounded.Send, Modifier.padding(bottom = 8.dp))
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val keyH = ((maxHeight - 76.dp - 50.dp) / 4).coerceIn(34.dp, 58.dp)
+        Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+            CarTextField(draft, stringResource(R.string.msg_reply_hint, c.title), editing = true, onFocus = {}, onClear = { draft = "" }, leadingIcon = null)
+            Spacer(Modifier.weight(1f))
+            CarKeyboard(KeyboardMode.Text, sink, Icons.AutoMirrored.Rounded.Send, Modifier.padding(bottom = 8.dp), keyHeight = keyH)
+        }
     }
 }
 

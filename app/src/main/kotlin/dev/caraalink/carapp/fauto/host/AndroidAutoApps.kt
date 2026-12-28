@@ -6,7 +6,6 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.provider.Telephony
-import androidx.core.graphics.drawable.toBitmap
 import dev.caraalink.carapp.fauto.media.MediaDiscovery
 import org.xmlpull.v1.XmlPullParser
 
@@ -35,35 +34,35 @@ object AndroidAutoApps {
      * Messaging apps, as Android Auto finds them: apps declaring `<uses name="notification"/>`
      * (or `sms`), plus the default SMS app.
      */
-    fun messagingApps(context: Context, iconSizePx: Int = 128): List<PhoneApp> {
+    fun messagingApps(context: Context, iconSizePx: Int = 192): List<PhoneApp> {
         val pm = context.packageManager
         val sms = runCatching { Telephony.Sms.getDefaultSmsPackage(context) }.getOrNull()
         return declaring(context)
             .filter { (app, uses) -> uses.any { it in MESSAGING_USES } || app.packageName == sms }
-            .map { (app, _) -> PhoneApp(app.packageName, app.loadLabel(pm).toString(), runCatching { app.loadIcon(pm).toBitmap(iconSizePx, iconSizePx) }.getOrNull()) }
+            .map { (app, _) -> PhoneApp(app.packageName, app.loadLabel(pm).toString(), dev.caraalink.carapp.AppIcons.load(context, app.packageName, iconSizePx)) }
             .let { found ->
                 if (sms == null || found.any { it.packageName == sms }) found
                 else found + listOfNotNull(runCatching {
                     val app = pm.getApplicationInfo(sms, 0)
-                    PhoneApp(sms, app.loadLabel(pm).toString(), runCatching { app.loadIcon(pm).toBitmap(iconSizePx, iconSizePx) }.getOrNull())
+                    PhoneApp(sms, app.loadLabel(pm).toString(), dev.caraalink.carapp.AppIcons.load(context, app.packageName, iconSizePx))
                 }.getOrNull())
             }
             .sortedBy { it.label.lowercase() }
     }
 
     /** Media apps, as the car's launcher lists them (see MediaDiscovery): one per package. */
-    fun mediaApps(context: Context, iconSizePx: Int = 128): List<PhoneApp> {
+    fun mediaApps(context: Context, iconSizePx: Int = 192): List<PhoneApp> {
         val pm = context.packageManager
         return mediaPackages(pm).filter { it != context.packageName }.mapNotNull { pkg ->
             runCatching {
                 val app = pm.getApplicationInfo(pkg, 0)
-                PhoneApp(pkg, app.loadLabel(pm).toString(), runCatching { app.loadIcon(pm).toBitmap(iconSizePx, iconSizePx) }.getOrNull())
+                PhoneApp(pkg, app.loadLabel(pm).toString(), dev.caraalink.carapp.AppIcons.load(context, app.packageName, iconSizePx))
             }.getOrNull()
         }.sortedBy { it.label.lowercase() }
     }
 
     /** Apps declaring Android Auto support that AARE lists neither as car apps ([carApps]) nor as media or messaging apps. */
-    fun unsupported(context: Context, carApps: Collection<String>, iconSizePx: Int = 96): List<UnsupportedCarApp> {
+    fun unsupported(context: Context, carApps: Collection<String>, iconSizePx: Int = 192): List<UnsupportedCarApp> {
         val pm = context.packageManager
         val shown = carApps.toSet() + mediaPackages(pm)
         return declaring(context)
@@ -72,7 +71,7 @@ object AndroidAutoApps {
                 UnsupportedCarApp(
                     packageName = app.packageName,
                     label = app.loadLabel(pm).toString(),
-                    icon = runCatching { app.loadIcon(pm).toBitmap(iconSizePx, iconSizePx) }.getOrNull(),
+                    icon = dev.caraalink.carapp.AppIcons.load(context, app.packageName, iconSizePx),
                     uses = uses,
                     reason = reason(uses),
                 )

@@ -271,6 +271,7 @@ internal class SessionSource(
     override fun previous() = controller.transportControls.skipToPrevious()
     override fun seekTo(positionMs: Long) = controller.transportControls.seekTo(positionMs)
     override fun skipTo(entry: QueueEntry) = controller.transportControls.skipToQueueItem(entry.id)
+    override fun playFromSearch(query: String) = controller.transportControls.playFromSearch(query, null)
 
     companion object {
         private const val MAX_ACTIONS = 4

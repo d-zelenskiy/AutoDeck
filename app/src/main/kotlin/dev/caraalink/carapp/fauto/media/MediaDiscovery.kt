@@ -11,7 +11,6 @@ import android.content.pm.ResolveInfo
 import android.os.Build
 import android.util.Log
 import androidx.core.content.ContextCompat
-import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -96,7 +95,7 @@ internal class MediaDiscovery(private val context: Context, private val scope: C
                     packageName = si.packageName,
                     service = ComponentName(si.packageName, si.name),
                     label = appInfo.loadLabel(pm).toString(),
-                    icon = runCatching { appInfo.loadIcon(pm).toBitmap(ICON_PX, ICON_PX) }.getOrNull(),
+                    icon = dev.caraalink.carapp.AppIcons.load(context, si.packageName, ICON_PX),
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "skipping ${si.packageName}: $e")
@@ -136,6 +135,6 @@ internal class MediaDiscovery(private val context: Context, private val scope: C
         const val ACTION_MEDIA3_LIBRARY = "androidx.media3.session.MediaLibraryService"
         const val ACTION_LEGACY_BROWSER = "android.media.browse.MediaBrowserService"
         private const val META_CAR_APPLICATION = "com.google.android.gms.car.application"
-        private const val ICON_PX = 128
+        private const val ICON_PX = 192
     }
 }

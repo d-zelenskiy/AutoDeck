@@ -99,14 +99,16 @@ internal fun SearchTemplateView(t: SearchTemplate) {
                 results(Modifier.fillMaxSize())
             } else if (maxWidth >= 900.dp && maxWidth > maxHeight * 1.6f) {
                 // wide screens: results on the driver side, keyboard beside them
+                val keyH = ((maxHeight - 42.dp) / 4).coerceIn(34.dp, 64.dp)
                 Row(Modifier.fillMaxSize()) {
                     results(Modifier.weight(0.42f).fillMaxHeight())
-                    CarKeyboard(KeyboardMode.Text, sink, Icons.Rounded.Search, Modifier.weight(0.58f).align(Alignment.Bottom), keyHeight = 64.dp)
+                    CarKeyboard(KeyboardMode.Text, sink, Icons.Rounded.Search, Modifier.weight(0.58f).align(Alignment.Bottom), keyHeight = keyH)
                 }
             } else {
+                val keyH = ((maxHeight - 42.dp) / 4).coerceIn(34.dp, 58.dp)
                 Column(Modifier.fillMaxSize()) {
                     results(Modifier.weight(1f).fillMaxWidth())
-                    CarKeyboard(KeyboardMode.Text, sink, Icons.Rounded.Search)
+                    CarKeyboard(KeyboardMode.Text, sink, Icons.Rounded.Search, keyHeight = keyH)
                 }
             }
         }

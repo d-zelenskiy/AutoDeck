@@ -50,7 +50,7 @@ class CarStatusPresentation(
             CarScreen.WAITING -> R.string.car_waiting_title
             CarScreen.STARTING -> R.string.car_starting
             CarScreen.NOT_RESPONDING -> R.string.car_not_responding_title
-            CarScreen.CLOSED -> R.string.car_closed_title
+            CarScreen.CLOSED -> R.string.car_choose_title
             CarScreen.MIRROR_ASK -> R.string.car_mirror_ask_title
             CarScreen.DESKTOP_SETUP -> R.string.car_desktop_setup_title
             CarScreen.DESKTOP_FAILED -> R.string.car_desktop_failed_title
@@ -72,7 +72,14 @@ class CarStatusPresentation(
                 ProgressBar(context).apply { indeterminateTintList = ColorStateList.valueOf(ACCENT) },
                 spaced(dp(48), dp(48)),
             )
-            CarScreen.CLOSED -> column.addView(openButton(), spaced())
+            CarScreen.CLOSED -> {
+                // Our standalone launcher is the default first choice; Android Auto stays one tap away.
+                column.addView(primaryButton(R.string.car_open_launcher) { onCarApps() }, spaced())
+                column.addView(
+                    bigOutlineButton(R.string.car_open_aa) { onOpenAa() },
+                    spaced(top = dp(16)),
+                )
+            }
             CarScreen.MIRROR_ASK -> {
                 column.addView(text(R.string.car_mirror_ask_body, 18f, MUTED))
                 column.addView(openButton(), spaced(top = dp(28)))
@@ -92,10 +99,14 @@ class CarStatusPresentation(
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
             }
-            row.addView(outlineButton(R.string.car_desktop) { onDesktop() })
+            if (screen != CarScreen.CLOSED) {
+                row.addView(outlineButton(R.string.carapps_title) { onCarApps() })
+                row.addView(outlineButton(R.string.car_desktop) { onDesktop() },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(16) })
+            } else {
+                row.addView(outlineButton(R.string.car_desktop) { onDesktop() })
+            }
             row.addView(outlineButton(R.string.car_mirror) { onMirror() },
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(16) })
-            row.addView(outlineButton(R.string.carapps_title) { onCarApps() },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(16) })
             column.addView(row, spaced(top = dp(20)))
         }
@@ -114,15 +125,20 @@ class CarStatusPresentation(
         layoutParams = spaced()
     }
 
-    /** The ⋮ button followed by the menu item(s) to tap, highlighted. */
+    /** The ⋮ button followed by the menu item(s) to tap, highlighted; wraps onto rows for long labels. */
     private fun menuHint(vararg items: Int) = LinearLayout(context).apply {
-        orientation = LinearLayout.HORIZONTAL
+        orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
         layoutParams = spaced(top = dp(24))
-        addView(chip("⋮", Color.WHITE, SURFACE))
-        for (item in items) {
-            addView(arrow())
-            addView(chip(context.getString(item), ACCENT, HIGHLIGHT))
+        items.forEachIndexed { index, item ->
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+            }
+            if (index == 0) row.addView(chip("⋮", Color.WHITE, SURFACE))
+            row.addView(arrow())
+            row.addView(chip(context.getString(item), ACCENT, HIGHLIGHT))
+            addView(row)
         }
     }
 
@@ -142,15 +158,32 @@ class CarStatusPresentation(
         setPadding(dp(12), 0, dp(12), 0)
     }
 
-    private fun openButton() = TextView(context).apply {
-        setText(R.string.car_open_aa)
+    private fun openButton() = primaryButton(R.string.car_open_aa) { onOpenAa() }
+
+    private fun primaryButton(label: Int, onClick: () -> Unit) = TextView(context).apply {
+        setText(label)
         textSize = 22f
         setTextColor(Color.WHITE)
         typeface = Typeface.DEFAULT_BOLD
         setPadding(dp(40), dp(18), dp(40), dp(18))
         background = GradientDrawable().apply { setColor(BRAND); cornerRadius = dp(40).toFloat() }
         isClickable = true
-        setOnClickListener { onOpenAa() }
+        setOnClickListener { onClick() }
+    }
+
+    private fun bigOutlineButton(label: Int, onClick: () -> Unit) = TextView(context).apply {
+        setText(label)
+        textSize = 22f
+        setTextColor(ACCENT)
+        typeface = Typeface.DEFAULT_BOLD
+        setPadding(dp(36), dp(16), dp(36), dp(16))
+        background = GradientDrawable().apply {
+            setColor(SURFACE)
+            setStroke(dp(2), ACCENT)
+            cornerRadius = dp(40).toFloat()
+        }
+        isClickable = true
+        setOnClickListener { onClick() }
     }
 
     private fun outlineButton(label: Int, onClick: () -> Unit) = TextView(context).apply {

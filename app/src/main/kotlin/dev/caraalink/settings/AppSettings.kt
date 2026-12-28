@@ -28,6 +28,10 @@ object AppSettings {
     fun carConnectedOnce(context: Context): Boolean = prefs(context).getBoolean("car_connected_once", false)
     fun setCarConnectedOnce(context: Context) = prefs(context).edit().putBoolean("car_connected_once", true).apply()
 
+    /** Release tag the user dismissed in the automatic update prompt, so the same release isn't shown again. */
+    fun dismissedUpdateTag(context: Context): String? = prefs(context).getString("update_dismissed_tag", null)
+    fun setDismissedUpdateTag(context: Context, tag: String?) = prefs(context).edit().putString("update_dismissed_tag", tag).apply()
+
     fun wirelessCar(context: Context): RememberedCar? {
         val p = prefs(context)
         val address = p.getString("wireless_car_address", null) ?: return null
@@ -78,6 +82,8 @@ object AppSettings {
 
     /** Standalone Car Apps are the default car shell; Android Auto emulation is opt-in. */
     fun standaloneCarApps(context: Context): Boolean = prefs(context).getBoolean("standalone_carapps", true)
+    fun setStandaloneCarApps(context: Context, value: Boolean) =
+        prefs(context).edit().putBoolean("standalone_carapps", value).apply()
 
     fun resolutionMode(context: Context): ResolutionMode =
         when (prefs(context).getString("video_resolution_mode", "auto")) {

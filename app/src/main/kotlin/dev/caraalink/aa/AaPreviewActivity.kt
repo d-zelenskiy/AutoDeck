@@ -10,6 +10,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.widget.FrameLayout
 import dev.caraalink.diagnostics.DiagnosticLogger
+import dev.caraalink.media.PlaybackStopper
 
 /** On-phone stand-in for the car screen: a live, interactive Android Auto session for testing without the car. */
 class AaPreviewActivity : Activity() {
@@ -171,6 +172,7 @@ class AaPreviewActivity : Activity() {
                 // head-unit-server mode instead of leaving it connected.
                 probe?.stop()
                 probe?.videoSink = null
+                PlaybackStopper.pauseActiveMedia(this@AaPreviewActivity)
                 decoder?.stop()
                 decoder = null
             }

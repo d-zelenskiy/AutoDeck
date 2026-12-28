@@ -30,6 +30,8 @@ class CarAppEntry(
      * while driving, since directions are what it is for.
      */
     val navigation: Boolean = false,
+    /** Icon is a monochrome line icon from the built-in Arcticons pack and should be tinted. */
+    val monochromeIcon: Boolean = false,
 ) {
     /** A hosted navigation app, or a navigation phone app launched on the car screen. */
     val isNav: Boolean get() = kind == CarAppKind.NAVIGATION || navigation
@@ -84,6 +86,8 @@ class CarUiState {
     var night by mutableStateOf(true)
     var screen by mutableStateOf<CarScreen>(CarScreen.Dashboard)
     val apps = mutableStateListOf<CarAppEntry>()
+    /** All launchable apps in the preferred order, including hidden ones (for editing in settings). */
+    val availableApps = mutableStateListOf<CarAppEntry>()
     var nowPlaying by mutableStateOf<NowPlaying?>(null)
     /** The navigation app whose map is shown on the dashboard. */
     var activeNavAppId by mutableStateOf<String?>(null)
@@ -128,6 +132,8 @@ class CarUiState {
     var shellStyle by mutableStateOf(dev.caraalink.carapp.fauto.Settings.STYLE_MIDNIGHT)
     /** The car screen's layout, one of [dev.caraalink.carapp.fauto.Settings]'s `LAYOUT_*` constants. */
     var shellLayout by mutableStateOf(dev.caraalink.carapp.fauto.Settings.LAYOUT_CLASSIC)
+    /** App icon mask shape, one of [dev.caraalink.carapp.fauto.Settings]'s `ICON_SHAPE_*` constants. */
+    var iconShape by mutableStateOf(dev.caraalink.carapp.fauto.Settings.ICON_SHAPE_CIRCLE)
     /** The rail runs along the bottom instead of a side. */
     var railBottom by mutableStateOf(false)
     /** Dusk's rail starts collapsed (a setting: "Side bar: Auto-hide" / "Hide side bar"). */

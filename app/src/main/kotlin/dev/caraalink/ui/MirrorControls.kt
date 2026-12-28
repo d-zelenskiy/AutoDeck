@@ -31,41 +31,53 @@ private fun stopMirror(context: Context, openAa: Boolean) {
     )
 }
 
+/** Starts phone-screen sharing from the app, asking for touch control first when it is off. */
+fun startMirrorFromUi(context: Context, onNeedTouch: () -> Unit) {
+    if (MirrorInputService.isEnabled(context)) MirrorConsentActivity.request(context, fromBackground = false)
+    else onNeedTouch()
+}
+
+@Composable
+fun MirrorTouchDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.mirror_touch_title)) },
+        text = { Text(stringResource(R.string.mirror_touch_body)) },
+        confirmButton = {
+            TextButton({
+                onDismiss()
+                openTouchControlSettings(context)
+            }) { Text(stringResource(R.string.mirror_touch_open)) }
+        },
+        dismissButton = {
+            TextButton({
+                onDismiss()
+                MirrorConsentActivity.request(context, fromBackground = false)
+            }) { Text(stringResource(R.string.mirror_touch_skip)) }
+        },
+    )
+}
+
 /**
  * Home's phone-screen action while a car is connected: show the phone screen on the car,
  * or go back to Android Auto. Offers to switch touch control on first when it's off.
  */
 @Composable
-fun MirrorAction(mirroring: Boolean) {
+fun MirrorAction(mirroring: Boolean) = MirrorAction(mirroring, stringResource(R.string.mirror_start))
+
+@Composable
+fun MirrorAction(mirroring: Boolean, inactiveLabel: String) {
     val context = LocalContext.current
     var askTouch by remember { mutableStateOf(false) }
     if (mirroring) {
         GlowButton(stringResource(R.string.mirror_back_to_aa), { stopMirror(context, openAa = true) })
     } else {
-        DashLink(stringResource(R.string.mirror_start)) {
-            if (MirrorInputService.isEnabled(context)) MirrorConsentActivity.request(context, fromBackground = false)
-            else askTouch = true
+        DashLink(inactiveLabel) {
+            startMirrorFromUi(context) { askTouch = true }
         }
     }
-    if (askTouch) {
-        AlertDialog(
-            onDismissRequest = { askTouch = false },
-            title = { Text(stringResource(R.string.mirror_touch_title)) },
-            text = { Text(stringResource(R.string.mirror_touch_body)) },
-            confirmButton = {
-                TextButton({
-                    askTouch = false
-                    openTouchControlSettings(context)
-                }) { Text(stringResource(R.string.mirror_touch_open)) }
-            },
-            dismissButton = {
-                TextButton({
-                    askTouch = false
-                    MirrorConsentActivity.request(context, fromBackground = false)
-                }) { Text(stringResource(R.string.mirror_touch_skip)) }
-            },
-        )
-    }
+    if (askTouch) MirrorTouchDialog { askTouch = false }
 }
 
 private fun desktopIntent(context: Context, action: String) =
@@ -84,9 +96,40 @@ fun desktopStatusLabel(status: dev.caraalink.desktop.Desktop.Status): Int = when
     dev.caraalink.desktop.Desktop.Status.READY -> R.string.desktop_status_ready
 }
 
-/** Home's full-screen apps action: start it, go back to Android Auto, or walk through the Shizuku setup. */
+/** Starts full-screen apps from the app, or reports the setup step blocking it. */
+fun startDesktopFromUi(context: Context, onSetupNeeded: (dev.caraalink.desktop.Desktop.Status) -> Unit) {
+    val status = dev.caraalink.desktop.Desktop.status(context)
+    if (status == dev.caraalink.desktop.Desktop.Status.READY) {
+        context.startService(desktopIntent(context, UsbLinkForegroundService.ACTION_START_DESKTOP))
+    } else {
+        onSetupNeeded(status)
+    }
+}
+
 @Composable
-fun DesktopAction(active: Boolean) {
+fun DesktopSetupAlert(status: dev.caraalink.desktop.Desktop.Status, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val (body, fix) = desktopSetupText(status)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.desktop_setup_title)) },
+        text = { Text(stringResource(body)) },
+        confirmButton = {
+            TextButton({
+                onDismiss()
+                dev.caraalink.desktop.Desktop.fixNextStep(context)
+            }) { Text(stringResource(fix)) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+/** Home's full-screen apps action: start it, go back to Android Auto, or walk through the setup dialog. */
+@Composable
+fun DesktopAction(active: Boolean) = DesktopAction(active, stringResource(R.string.desktop_start))
+
+@Composable
+fun DesktopAction(active: Boolean, inactiveLabel: String) {
     val context = LocalContext.current
     var setup by remember { mutableStateOf<dev.caraalink.desktop.Desktop.Status?>(null) }
     if (active) {
@@ -94,35 +137,27 @@ fun DesktopAction(active: Boolean) {
             context.startService(desktopIntent(context, UsbLinkForegroundService.ACTION_STOP_DESKTOP).putExtra(UsbLinkForegroundService.EXTRA_OPEN_AA, true))
         })
     } else {
-        DashLink(stringResource(R.string.desktop_start)) {
-            val status = dev.caraalink.desktop.Desktop.status(context)
-            if (status == dev.caraalink.desktop.Desktop.Status.READY) {
-                context.startService(desktopIntent(context, UsbLinkForegroundService.ACTION_START_DESKTOP))
-            } else {
-                setup = status
-            }
+        DashLink(inactiveLabel) {
+            startDesktopFromUi(context) { setup = it }
         }
     }
     setup?.let { status ->
-        val (body, fix) = desktopSetupText(status)
-        AlertDialog(
-            onDismissRequest = { setup = null },
-            title = { Text(stringResource(R.string.desktop_setup_title)) },
-            text = { Text(stringResource(body)) },
-            confirmButton = {
-                TextButton({
-                    setup = null
-                    dev.caraalink.desktop.Desktop.fixNextStep(context)
-                }) { Text(stringResource(fix)) }
-            },
-            dismissButton = { TextButton({ setup = null }) { Text(stringResource(R.string.cancel)) } },
-        )
+        DesktopSetupAlert(status) { setup = null }
     }
 }
 
-
 private fun carAppsIntent(context: Context, action: String) =
     Intent(context, UsbLinkForegroundService::class.java).setAction(action)
+
+/** Switch the car to Android Auto from any other phone-screen mode. */
+fun requestAndroidAuto(context: Context) {
+    context.startService(carAppsIntent(context, UsbLinkForegroundService.ACTION_OPEN_AA))
+}
+
+/** Start the standalone Car Apps host. */
+fun requestCarApps(context: Context) {
+    context.startService(carAppsIntent(context, UsbLinkForegroundService.ACTION_START_CARAPPS))
+}
 
 /** Home's standalone Car Apps action: host Car App Library apps without starting Android Auto. */
 @Composable

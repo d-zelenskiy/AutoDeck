@@ -14,6 +14,14 @@ import android.os.Looper
 import android.util.Log
 import dev.caraalink.settings.AppSettings
 import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** One-way terminal latch: [close] returns true only for the first caller. */
+internal class TerminalLatch {
+    private val closed = AtomicBoolean(false)
+    val isClosed: Boolean get() = closed.get()
+    fun close(): Boolean = closed.compareAndSet(false, true)
+}
 
 /**
  * Plays the AA media-sink audio channel's AAC-LC stream out the phone's own
@@ -26,6 +34,12 @@ import java.nio.ByteBuffer
  * AAC-LC needs its AudioSpecificConfig (the codec-config bytes, 2 bytes for
  * the plain LC case) as `csd-0` before the first real frame -- standard
  * MediaCodec usage, not part of the AA protocol itself.
+ *
+ * Threading: setCodecConfig/feed are serialized on the probe's audio executor.
+ * stop() may be called from any thread (main included) and only flips the
+ * closed latch; AudioTrack/MediaCodec/HAL teardown runs on a per-instance
+ * background thread. The audio-focus listener runs lock-free and is a no-op
+ * once closed, so the main thread never waits on codec/track operations.
  */
 class AaAudioPlayer(
     private val context: Context,
@@ -39,14 +53,21 @@ class AaAudioPlayer(
         private const val TAG = "AaAudioPlayer"
     }
 
+    private val lock = Any()
+    private val latch = TerminalLatch()
+    val isClosed: Boolean get() = latch.isClosed
+
     private var codec: MediaCodec? = null
-    private var track: AudioTrack? = null
-    private var trackStarted = false
+    @Volatile private var track: AudioTrack? = null
+    @Volatile private var trackStarted = false
     private val bufferInfo = MediaCodec.BufferInfo()
     private var lastCsd0: ByteArray? = null
     private val logger = dev.caraalink.diagnostics.DiagnosticLogger(context, "aa-audio")
     private var focusRequest: AudioFocusRequest? = null
     @Volatile private var pausedByFocus = false
+    private val pcmWriter = PcmWriter()
+
+    private class DetachedMedia(val codec: MediaCodec?, val track: AudioTrack?, val focus: AudioFocusRequest?)
 
     /**
      * No-ops if [csd0] matches what's already configured and a decoder is
@@ -56,11 +77,17 @@ class AaAudioPlayer(
      * decoder/track every time that happens was killing whatever was
      * already mid-playback and never resuming it.
      */
-    @Synchronized
     fun setCodecConfig(csd0: ByteArray) {
-        if (codec != null && track != null && csd0.contentEquals(lastCsd0)) return
-        lastCsd0 = csd0
-        stop()
+        if (latch.isClosed) return
+        val same = synchronized(lock) { codec != null && track != null && csd0.contentEquals(lastCsd0) }
+        if (same) return
+        val old = synchronized(lock) {
+            lastCsd0 = csd0
+            takeMediaLocked()
+        }
+        releaseMedia(old)
+        if (latch.isClosed) return
+
         val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, channelCount).apply {
             setByteBuffer("csd-0", ByteBuffer.wrap(csd0))
         }
@@ -93,23 +120,9 @@ class AaAudioPlayer(
             .setBufferSizeInBytes(minBuf.coerceAtLeast(4096) * 2)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
-        // CarbitLink's own wire protocol doesn't carry audio to the car at
-        // all (its Packet framing for audio is still unconfirmed -- see
-        // claude/roadmap.md item 6 -- so nothing here invents bytes for it).
-        // The practical way AA audio actually reaches the car's speakers
-        // today is the car's own Bluetooth, which almost every head unit
-        // already has paired for calls/music. Explicitly steering output to
-        // a connected A2DP device (instead of hoping default routing picks
-        // it over the earpiece/speaker) is what "Mic / speaker for Android
-        // Auto" = BT preferred now also controls for playback, not just mic.
+        // Routing: preview always uses the phone's own speaker; a real session prefers a
+        // connected A2DP device when "BT preferred" is on, else the built-in speaker.
         if (preview) {
-            // Car Preview is always played on THIS phone, regardless of the
-            // real car's "Mic / speaker for Android Auto" setting -- that
-            // setting is about the real car's Bluetooth, meaningless here,
-            // and respecting it in preview was a confirmed real regression:
-            // whatever the owner last had it set to for real-car testing
-            // silently carried over and routed preview audio wrong too.
-            // Always force the phone's own speaker in preview instead.
             val am = context.getSystemService(AudioManager::class.java)
             val speaker = am?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
                 ?.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
@@ -120,17 +133,6 @@ class AaAudioPlayer(
                 logger.log("AA audio (preview) -> default routing (no built-in speaker device found)")
             }
         } else {
-            // Unconstrained ("default") routing is the risky case: this app
-            // always has an active USB accessory connection to the dongle
-            // for the whole session, and PCM has repeatedly shown up as
-            // genuinely written to AudioTrack (real frames-delivered counts)
-            // while still reported inaudible -- consistent with audio
-            // silently going out over that USB connection instead of
-            // anywhere audible. Always pick an explicit device: A2DP if
-            // BT-preferred and actually connected, else the phone's own
-            // speaker as a safe, always-audible fallback (confirmed live:
-            // "BT-preferred but no A2DP device" was hitting unconstrained
-            // routing and going silent, even with the car paired over BT).
             val am = context.getSystemService(AudioManager::class.java)
             val devices = am?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
             val a2dp = if (AppSettings.aaAudioRoute(context) == AppSettings.AaAudioRoute.BT_PREFERRED) {
@@ -152,45 +154,51 @@ class AaAudioPlayer(
                 }
             }
         }
-        // PCM has repeatedly shown up as genuinely written to AudioTrack
-        // (confirmed via its own "frames delivered" log on stop()) while
-        // still being reported inaudible -- logging the actual media stream
-        // volume here rules in/out "phone was just muted/turned down" as the
-        // cause on the next test, instead of guessing again.
         runCatching {
             val am = context.getSystemService(AudioManager::class.java)
             val vol = am?.getStreamVolume(AudioManager.STREAM_MUSIC)
             val max = am?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
             logger.log("AA audio: STREAM_MUSIC volume = $vol/$max")
         }
-        // NOT t.play() here -- see feed(). Starting it now, before any real
-        // PCM exists to write, was confirmed from a real exported log: the
-        // track sat started-but-empty and the system kept cycling it
-        // (logcat spammed "disabled due to previous underrun, restarting"
-        // every ~600ms for the whole session) whenever AA's audio channel
-        // negotiated but never actually sent a data frame (e.g. nothing
-        // was playing on the phone at the time) -- a continuous, pointless
-        // restart loop on its own audio thread, not just silence.
+        // NOT t.play() here -- see feed(): starting before real PCM exists leaves the track
+        // spinning empty and underrunning repeatedly. Start lazily on the first PCM frame.
 
-        codec = c
-        track = t
-        trackStarted = false
-        pausedByFocus = false
+        val installed = synchronized(lock) {
+            if (latch.isClosed) {
+                false
+            } else {
+                codec = c
+                track = t
+                trackStarted = false
+                pausedByFocus = false
+                pcmWriter.reset()
+                true
+            }
+        }
+        if (!installed) {
+            runCatching { c.stop() }; runCatching { c.release() }
+            runCatching { t.release() }
+            return
+        }
         requestFocus()
     }
 
     /**
      * Holds Android audio focus while AA audio plays, so system/other apps duck or yield instead of
      * stealing playback on screen unlock. Transient losses are ignored (music keeps playing) and
-     * ducking only lowers the volume.
+     * ducking only lowers the volume. The listener never takes [lock]: it runs on the main thread
+     * and must not wait on codec/track/HAL operations; it is a no-op once [latch] is closed.
      */
     private fun requestFocus() {
         abandonFocus()
+        if (latch.isClosed) return
         val am = context.getSystemService(AudioManager::class.java) ?: return
         val listener = AudioManager.OnAudioFocusChangeListener { change ->
+            if (latch.isClosed) return@OnAudioFocusChangeListener
             val t = track ?: return@OnAudioFocusChangeListener
             when (change) {
                 AudioManager.AUDIOFOCUS_GAIN -> {
+                    if (latch.isClosed) return@OnAudioFocusChangeListener
                     pausedByFocus = false
                     runCatching {
                         t.setVolume(1f)
@@ -218,64 +226,113 @@ class AaAudioPlayer(
             .build()
         val result = runCatching { am.requestAudioFocus(req) }.getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
         if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-            focusRequest = req
-            logger.log("AA audio focus granted")
+            val kept = synchronized(lock) {
+                if (latch.isClosed) {
+                    false
+                } else {
+                    focusRequest = req
+                    true
+                }
+            }
+            if (kept) {
+                logger.log("AA audio focus granted")
+            } else {
+                // stop() closed the latch while the request was in flight: don't leave focus held.
+                runCatching { am.abandonAudioFocusRequest(req) }
+            }
         } else {
             logger.log("AA audio focus request result=$result")
         }
     }
 
     private fun abandonFocus() {
-        val req = focusRequest ?: return
-        focusRequest = null
+        val req = synchronized(lock) { focusRequest.also { focusRequest = null } } ?: return
         runCatching { context.getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(req) }
     }
 
-    @Synchronized
     fun feed(aacFrame: ByteArray) {
-        val c = codec ?: return
-        val t = track ?: return
-        try {
-            val inIndex = c.dequeueInputBuffer(10_000)
-            if (inIndex >= 0) {
-                val buffer = c.getInputBuffer(inIndex) ?: return
-                buffer.clear()
-                buffer.put(aacFrame)
-                c.queueInputBuffer(inIndex, 0, aacFrame.size, 0, 0)
-            }
-            var outIndex = c.dequeueOutputBuffer(bufferInfo, 0)
-            while (outIndex >= 0) {
-                val out = c.getOutputBuffer(outIndex)
-                if (out != null && bufferInfo.size > 0) {
-                    val pcm = ByteArray(bufferInfo.size)
-                    out.get(pcm)
-                    // Lazy start: the first real PCM is the signal there's
-                    // actually something to play. Starting at setCodecConfig()
-                    // time instead left the track spinning empty -- see there.
-                    if (!trackStarted) {
-                        t.play()
-                        trackStarted = true
-                    } else if (!pausedByFocus && t.playState != AudioTrack.PLAYSTATE_PLAYING) {
-                        // Recover from an underrun/route switch without fighting a focus pause.
-                        runCatching { t.play() }
-                    }
-                    t.write(pcm, 0, pcm.size)
+        synchronized(lock) {
+            if (latch.isClosed) return
+            val c = codec ?: return
+            val t = track ?: return
+            // Frames are stale while paused.
+            if (pausedByFocus) return
+            try {
+                val inIndex = c.dequeueInputBuffer(10_000)
+                if (inIndex >= 0) {
+                    val buffer = c.getInputBuffer(inIndex) ?: return
+                    buffer.clear()
+                    buffer.put(aacFrame)
+                    c.queueInputBuffer(inIndex, 0, aacFrame.size, 0, 0)
                 }
-                c.releaseOutputBuffer(outIndex, false)
-                outIndex = c.dequeueOutputBuffer(bufferInfo, 0)
+                var outIndex = c.dequeueOutputBuffer(bufferInfo, 0)
+                while (outIndex >= 0) {
+                    val out = c.getOutputBuffer(outIndex)
+                    if (out != null && bufferInfo.size > 0) {
+                        val pcm = ByteArray(bufferInfo.size)
+                        out.get(pcm)
+                        // Lazy start: the first real PCM is the signal there's actually something to play.
+                        if (!trackStarted) {
+                            t.play()
+                            trackStarted = true
+                        } else if (!pausedByFocus && t.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                            // Recover from an underrun/route switch without fighting a focus pause.
+                            runCatching { t.play() }
+                        }
+                        // Non-blocking: never stall the caller/lock on a full audio buffer; a partial
+                        // write keeps its tail for the next frame instead of chopping the frame.
+                        pcmWriter.write(pcm) { buf, offset, size ->
+                            t.write(buf, offset, size, AudioTrack.WRITE_NON_BLOCKING)
+                        }
+                    }
+                    c.releaseOutputBuffer(outIndex, false)
+                    outIndex = c.dequeueOutputBuffer(bufferInfo, 0)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "feed failed", e)
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "feed failed", e)
         }
     }
 
-    @Synchronized
+    /** Terminal stop: the latch takes effect immediately; resource teardown happens off-thread. */
     fun stop() {
+        if (!latch.close()) return
+        runCatching {
+            Thread({ runCatching { releaseAll() } }, "AaAudioPlayer-release").apply {
+                isDaemon = true
+                start()
+            }
+        }.onFailure { runCatching { releaseAll() } }
+    }
+
+    private fun releaseAll() {
+        val media = synchronized(lock) { takeMediaLocked() }
+        releaseMedia(media)
+    }
+
+    /** Caller holds [lock]. Detaches state only; HAL/codec release happens outside the lock. */
+    private fun takeMediaLocked(): DetachedMedia {
         pausedByFocus = false
-        abandonFocus()
-        codec?.let { runCatching { it.stop() }; runCatching { it.release() } }
+        trackStarted = false
+        val c = codec
         codec = null
-        track?.let { runCatching { it.stop() }; runCatching { it.release() } }
+        val t = track
         track = null
+        val f = focusRequest
+        focusRequest = null
+        pcmWriter.reset()
+        return DetachedMedia(c, t, f)
+    }
+
+    private fun releaseMedia(media: DetachedMedia) {
+        media.focus?.let { req ->
+            runCatching { context.getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(req) }
+        }
+        media.track?.let { t ->
+            runCatching { t.pause() }; runCatching { t.stop() }; runCatching { t.release() }
+        }
+        media.codec?.let { c ->
+            runCatching { c.stop() }; runCatching { c.release() }
+        }
     }
 }

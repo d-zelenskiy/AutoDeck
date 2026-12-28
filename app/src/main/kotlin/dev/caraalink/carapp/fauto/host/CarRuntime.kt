@@ -54,6 +54,8 @@ import dev.caraalink.carapp.fauto.ui.car.NowPlaying
 import dev.caraalink.carapp.fauto.ui.car.PhoneScreen
 import dev.caraalink.carapp.fauto.ui.theme.CarTheme
 import dev.caraalink.carapp.fauto.ui.theme.LocalCarDimens
+import dev.caraalink.carapp.fauto.ui.theme.LocalCarIconShape
+import dev.caraalink.carapp.fauto.ui.theme.carIconShape
 
 /**
  * Everything on the car screen that doesn't depend on how it reaches the car: the app list,
@@ -84,7 +86,14 @@ class CarRuntime(
     /** Apps that finished themselves: only an explicit open ([connection]) starts them again, not the composition. */
     private val finished = HashSet<String>()
     private val carApps = HashMap<String, CarAppInfo>()
+    private var lastFound: List<CarAppInfo> = emptyList()
+    private var lastMessaging: List<PhoneApp> = emptyList()
+    private var iconPackOverrides: Map<String, Bitmap> = emptyMap()
+    private var builtinArcticons: Map<String, Bitmap> = emptyMap()
+    private var monotonePack: Boolean = true
     private val visibleCount = HashMap<CarAppConnection, Int>()
+    private var seededHistory = false
+    private var seedingHistory = false
 
     /** Hooks the projection session sets: navigation status to the cluster, microphone, etc. */
     var onTrip: ((CarAppConnection, Trip?) -> Unit)? = null
@@ -261,6 +270,7 @@ class CarRuntime(
         if (settings.carStyle == Settings.STYLE_MATERIAL_YOU) dev.caraalink.carapp.fauto.ui.car.loadMaterialYouPalette(context)
         ui.shellStyle = settings.carStyle
         ui.shellLayout = settings.carLayout
+        ui.iconShape = settings.iconShape
         ui.darkBar = settings.darkBar
         val wallpaper = settings.wallpaper
         if (wallpaper != ui.wallpaper || (wallpaper == Settings.WALLPAPER_CUSTOM && ui.wallpaperImage == null)) {
@@ -285,10 +295,12 @@ class CarRuntime(
 
     private val settingsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
-            "car_theme", "rail_position", "rail_auto_hide", "car_style", "car_layout", "dark_bar", "ignore_driving", "home_map_music_default", "music_widget_size" -> main.post { applyScreenSettings() }
+            "car_theme", "rail_position", "rail_auto_hide", "car_style", "car_layout", "dark_bar", "ignore_driving", "home_map_music_default", "music_widget_size", "icon_shape" -> main.post { applyScreenSettings() }
             "wallpaper" -> main.post { ui.wallpaper = ""; applyScreenSettings() }
-            // Apps shown or hidden from the phone: update the car's app list now.
-            "hidden_apps", "phone_screen", "assistant_pkg", "app_order" -> main.post { refreshApps() }
+            // Apps shown or hidden, reordered or preferred on the map card: apply from the cached
+            // scan at once instead of querying the package manager again.
+            "hidden_apps", "phone_screen", "assistant_pkg", "app_order", "home_nav" -> main.post { applyApps(lastFound, lastMessaging) }
+            "icon_pack" -> main.post { refreshApps() }
         }
     }
 
@@ -309,6 +321,8 @@ class CarRuntime(
                 if (settings.readMessagesAloud) m.readAloud()
             }
         }
+        seedNotificationHistory()
+        scope.launch { CarNotificationListener.changes.collect { seedNotificationHistory() } }
         applyScreenSettings()
         settings.registerListener(settingsListener)
         refreshApps()
@@ -321,7 +335,7 @@ class CarRuntime(
             },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
-        scope.launch { media.apps.collectLatest { refreshApps() } }
+        scope.launch { media.carApps.collectLatest { refreshApps() } }
         scope.launch { watchCalls() }
         scope.launch { watchDashboardInfo() }
         scope.launch {
@@ -345,6 +359,40 @@ class CarRuntime(
         }
     }
 
+    /** Fills the notification centre from conversations already present when access is granted. */
+    private fun seedNotificationHistory() {
+        if (seededHistory || seedingHistory || !CarNotificationListener.accessGranted(context)) return
+        val listener = CarNotificationListener.instance ?: return
+        seedingHistory = true
+        scope.launch {
+            val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { listener.conversations() }.getOrNull()
+            }
+            main.post {
+                seedingHistory = false
+                if (loaded == null) return@post
+                seededHistory = true
+                // conversations() is newest first; add oldest first so history[0] ends up newest.
+                loaded.take(10).reversed().forEach { c ->
+                    val last = c.messages.lastOrNull() ?: return@forEach
+                    if (last.fromUser) return@forEach
+                    listener.markSeen(c)
+                    val actions = buildList<Pair<String, () -> Unit>> {
+                        add(context.getString(R.string.msg_action_read_aloud) to { listener.readAloud(c) })
+                        c.markRead?.let { pi ->
+                            add(context.getString(R.string.msg_action_mark_read) to {
+                                runCatching { pi.send() }
+                                Unit
+                            })
+                        }
+                    }
+                    val title = if (last.sender.isNotEmpty() && last.sender != c.title) "${c.title} · ${last.sender}" else c.title
+                    remember(title, last.text, c.icon, actions, unseen = false)
+                }
+            }
+        }
+    }
+
     fun stop() {
         running.remove(this)
         CarNotificationListener.sink = null
@@ -355,65 +403,175 @@ class CarRuntime(
         finished.clear()
         clusterConnections.values.forEach { it.release() }
         clusterConnections.clear()
-        if (ownsMedia) media.release()
+        // Ending the car screen must silence media too, not just drop the controllers.
+        if (ownsMedia) media.release() else media.pauseAll()
+        CarNotificationListener.instance?.stopSpeaking()
     }
 
     /** Rescans car apps (package manager work and icons on a background thread). */
     fun refreshApps() {
+        val pack = settings.iconPack
+        val mediaPackages = media.carApps.value.map { it.packageName }
         scope.launch {
-            val (found, messaging) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                dev.caraalink.carapp.CarAppCatalog.query(context) to AndroidAutoApps.messagingApps(context)
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val found = dev.caraalink.carapp.CarAppCatalog.query(context)
+                val messaging = AndroidAutoApps.messagingApps(context)
+                val packages = found.map { it.packageName } + mediaPackages + messaging.map { it.packageName }
+                var monotone = true
+                val overrides = when (pack) {
+                    Settings.ICON_PACK_AYAN -> {
+                        // Ayan for app icons; apps missing from Ayan fall back to Arcticons line icons,
+                        // then to the system adaptive <monochrome> layer so the grid stays monochrome.
+                        val ayan = dev.caraalink.carapp.AyanIcons.loadIcons(context, packages)
+                        val rest = packages.filter { it !in ayan }
+                        val arctic = dev.caraalink.carapp.ArcticonsIcons.loadIcons(context, rest)
+                        val remaining = rest.filter { it !in arctic }
+                        ayan + arctic + dev.caraalink.carapp.AyanIcons.loadSystemMonochrome(context, remaining)
+                    }
+                    Settings.ICON_PACK_ARCTICONS -> {
+                        val arctic = dev.caraalink.carapp.ArcticonsIcons.loadIcons(context, packages)
+                        val remaining = packages.filter { it !in arctic }
+                        arctic + dev.caraalink.carapp.AyanIcons.loadSystemMonochrome(context, remaining)
+                    }
+                    Settings.ICON_PACK_SYSTEM -> {
+                        monotone = false
+                        // "Telegram AA" is a companion app for Telegram notifications; use Telegram's
+                        // installed icon for it in standard mode too, not its generic bubble icon.
+                        val telegram = runCatching {
+                            dev.caraalink.carapp.AppIcons.load(context, "org.telegram.messenger", 192)
+                        }.getOrNull()
+                        if (telegram != null) mapOf("dev.matthew.aamessagebridge" to telegram) else emptyMap()
+                    }
+                    else -> { monotone = false; dev.caraalink.carapp.IconPackCatalog.loadIcons(context, pack, packages) }
+                }
+                val builtins = dev.caraalink.carapp.ArcticonsIcons.builtinIcons(context)
+                ScanResult(found, messaging, overrides, builtins, monotone)
             }
-            applyApps(found, messaging)
+            lastFound = result.found
+            lastMessaging = result.messaging
+            if (settings.iconPack == pack) {
+                iconPackOverrides = result.overrides
+                builtinArcticons = result.builtins
+                monotonePack = result.monotone
+            }
+            applyApps(lastFound, lastMessaging)
         }
     }
 
+    private data class ScanResult(
+        val found: List<CarAppInfo>,
+        val messaging: List<PhoneApp>,
+        val overrides: Map<String, Bitmap>,
+        val builtins: Map<String, Bitmap>,
+        val monotone: Boolean,
+    )
+
+    /** Chooses a launcher icon pack: built-in Arcticons, system icons or an installed pack. */
+    fun chooseIconPack(packId: String) {
+        if (packId != Settings.ICON_PACK_SYSTEM) settings.lastCustomIconPack = packId
+        if (settings.iconPack != packId) settings.iconPack = packId
+    }
+
+    /** The key [Settings.appOrder] / [Settings.hiddenApps] use for an entry. */
+    fun appKey(entry: CarAppEntry): String = if (entry.packageName == context.packageName) entry.id else entry.packageName
+
+    /** Shows or hides an app on the car launcher (the built-in apps work by their id). */
+    fun setAppHidden(entry: CarAppEntry, hidden: Boolean) {
+        val key = appKey(entry)
+        val next = settings.hiddenApps.toMutableSet()
+        if (hidden) next += key else next -= key
+        settings.hiddenApps = next
+        applyApps(lastFound, lastMessaging)
+    }
+
+    /** Moves an app [delta] positions in the launcher order (-1 up, +1 down). */
+    fun moveApp(entry: CarAppEntry, delta: Int) {
+        val keys = ui.availableApps.map { appKey(it) }.toMutableList()
+        val from = keys.indexOf(appKey(entry))
+        val to = from + delta
+        if (from < 0 || to !in keys.indices) return
+        keys[from] = keys[to].also { keys[to] = keys[from] }
+        settings.appOrder = keys
+        applyApps(lastFound, lastMessaging)
+    }
+
+    /** Chooses the navigation app on the dashboard's map card. */
+    fun chooseHomeNav(entry: CarAppEntry) {
+        settings.homeNavApp = entry.packageName
+        settings.lastNavApp = entry.packageName
+        ui.activeNavAppId = entry.id
+    }
+
     private fun applyApps(found: List<CarAppInfo>, messaging: List<PhoneApp>) {
-        val hidden = settings.hiddenApps
         val assistantPkg = assistantPackage()
         carApps.clear()
-        val entries = ArrayList<CarAppEntry>()
+        val all = ArrayList<CarAppEntry>()
+        val useArctic = monotonePack
         for (app in found) {
             val id = carId(app)
             carApps[id] = app
-            if (app.packageName in hidden) continue
             val kind = when {
                 app.isNavigation -> CarAppKind.NAVIGATION
                 app.packageName == assistantPkg -> CarAppKind.ASSISTANT
                 else -> CarAppKind.TEMPLATED
             }
-            entries += CarAppEntry(id, app.packageName, app.label, app.icon, kind)
+            val override = iconPackOverrides[app.packageName]
+            all += CarAppEntry(id, app.packageName, app.label, override ?: app.icon, kind, monochromeIcon = useArctic && override != null)
         }
-        for (m in media.apps.value) {
+        for (m in media.carApps.value) {
             // An app that has a car UI of its own is shown once, as that.
-            if (m.packageName in hidden || entries.any { it.packageName == m.packageName }) continue
-            entries += CarAppEntry(mediaId(m.packageName), m.packageName, m.label, m.icon, CarAppKind.MEDIA)
+            if (all.any { it.packageName == m.packageName }) continue
+            val override = iconPackOverrides[m.packageName]
+            all += CarAppEntry(mediaId(m.packageName), m.packageName, m.label, override ?: m.icon, CarAppKind.MEDIA, monochromeIcon = useArctic && override != null)
         }
-        // Built in, like Android Auto's: calls and the car-side settings.
-        entries += CarAppEntry(PHONE_ID, context.packageName, context.getString(R.string.setup_app_entry_phone), builtinIcon(R.drawable.ic_car_phone), CarAppKind.PHONE)
-        entries += CarAppEntry(SETTINGS_ID, context.packageName, context.getString(R.string.setup_app_entry_settings), builtinIcon(R.drawable.ic_car_settings), CarAppKind.SETTINGS)
-        entries += CarAppEntry(NOTIFICATIONS_ID, context.packageName, context.getString(R.string.setup_app_entry_notifications), builtinIcon(R.drawable.ic_car_notifications), CarAppKind.NOTIFICATIONS)
+        // Built in, like Android Auto's: calls and the car-side settings. With the standard icon
+        // option they keep their original car glyphs; custom packs use the bundled Arcticons set.
+        val standardIcons = settings.iconPack == Settings.ICON_PACK_SYSTEM
+        fun builtin(key: String, fallback: Int): Pair<Bitmap?, Boolean> {
+            val arctic = if (standardIcons) null else builtinArcticons[key]
+            return if (arctic != null) arctic to true else builtinIcon(fallback) to false
+        }
+        builtin("phone", R.drawable.ic_car_phone).let { (icon, arctic) ->
+            all += CarAppEntry(PHONE_ID, context.packageName, context.getString(R.string.setup_app_entry_phone), icon, CarAppKind.PHONE, monochromeIcon = arctic)
+        }
+        builtin("settings", R.drawable.ic_car_settings).let { (icon, arctic) ->
+            all += CarAppEntry(SETTINGS_ID, context.packageName, context.getString(R.string.setup_app_entry_settings), icon, CarAppKind.SETTINGS, monochromeIcon = arctic)
+        }
+        builtin("notifications", R.drawable.ic_car_notifications).let { (icon, arctic) ->
+            all += CarAppEntry(NOTIFICATIONS_ID, context.packageName, context.getString(R.string.setup_app_entry_notifications), icon, CarAppKind.NOTIFICATIONS, monochromeIcon = arctic)
+        }
         for (m in messaging) {
-            if (m.packageName in hidden || entries.any { it.packageName == m.packageName }) continue
-            entries += CarAppEntry(messagingId(m.packageName), m.packageName, m.label, m.icon, CarAppKind.MESSAGING)
+            if (all.any { it.packageName == m.packageName }) continue
+            val override = iconPackOverrides[m.packageName]
+            all += CarAppEntry(messagingId(m.packageName), m.packageName, m.label, override ?: m.icon, CarAppKind.MESSAGING, monochromeIcon = useArctic && override != null)
         }
-        // The order chosen on the phone first, then alphabetical.
+        // The order chosen in settings first, then alphabetical.
         val order = settings.appOrder.withIndex().associate { (i, k) -> k to i }
-        entries.sortWith(compareBy<CarAppEntry>({ order[orderKey(it)] ?: Int.MAX_VALUE }, { it.label.lowercase() }))
+        all.sortWith(compareBy<CarAppEntry>({ order[appKey(it)] ?: Int.MAX_VALUE }, { it.label.lowercase() }))
+        ui.availableApps.clear()
+        ui.availableApps.addAll(all)
+        val hidden = settings.hiddenApps
+        val entries = all.filterNot { appKey(it) in hidden }.toMutableList()
         // Not an app, so outside the user's order: always last, like Android Auto's "Exit".
         if (exitToCar != null) {
+            val exitArctic = if (standardIcons) null else builtinArcticons["exit"]
             entries += CarAppEntry(EXIT_ID, context.packageName, context.getString(R.string.dash_menu_exit_to_car),
-                builtinIcon(R.drawable.ic_car_exit), CarAppKind.EXIT)
+                exitArctic ?: builtinIcon(R.drawable.ic_car_exit), CarAppKind.EXIT, monochromeIcon = exitArctic != null)
         }
         ui.apps.clear()
         ui.apps.addAll(entries)
-        // Restore the last navigation and media apps, so the dashboard isn't empty. Not a navigation app that
-        // finished itself: its map card would stay blank instead of offering the picker.
-        if (ui.activeNavAppId == null) {
-            val nav = entries.filter { it.isNav && it.id !in finished }
-            ui.activeNavAppId = (nav.firstOrNull { it.packageName == settings.lastNavApp } ?: nav.singleOrNull())?.id
+        // Restore the preferred map and media app, so the dashboard isn't empty. While the current one
+        // is still visible keep it (e.g. navigation is in progress).
+        val nav = entries.filter { it.isNav && it.id !in finished }
+        if (ui.activeNavAppId == null || nav.none { it.id == ui.activeNavAppId }) {
+            val preferred = settings.lastNavApp ?: settings.homeNavApp
+            ui.activeNavAppId = (
+                nav.firstOrNull { it.packageName == preferred }
+                    ?: nav.firstOrNull { it.packageName == HOME_NAV_PACKAGE }
+                    ?: nav.firstOrNull()
+                )?.id
         }
-        if (ui.activeMediaAppId == null) {
+        if (ui.activeMediaAppId == null || entries.none { it.id == ui.activeMediaAppId }) {
             ui.activeMediaAppId = entries.firstOrNull { it.kind == CarAppKind.MEDIA && it.packageName == settings.lastMediaApp }?.id
         }
     }
@@ -480,7 +638,7 @@ class CarRuntime(
         scope.launch {
             // The app list and the media apps come in asynchronously: give them a moment.
             kotlinx.coroutines.delay(1_500)
-            val app = media.apps.value.firstOrNull { it.packageName == settings.lastMediaApp } ?: return@launch
+            val app = media.carApps.value.firstOrNull { it.packageName == settings.lastMediaApp } ?: return@launch
             media.select(app)
             // A play before the app is connected is dropped (playPause then only connects).
             val waitMs = 10_000L
@@ -496,7 +654,7 @@ class CarRuntime(
     /** How [Settings.appOrder] names an entry: its package, or its id for AARE's own apps. */
     private fun orderKey(e: CarAppEntry) = if (e.packageName == context.packageName) e.id else e.packageName
 
-    private fun builtinIcon(res: Int) = ContextCompat.getDrawable(context, res)?.toBitmap(128, 128)
+    private fun builtinIcon(res: Int) = ContextCompat.getDrawable(context, res)?.toBitmap(192, 192)
 
     /** Packages of the navigation apps hosted on the car screen. */
     fun navigationPackages(): Set<String> = carApps.values.filter { it.isNavigation }.mapTo(HashSet()) { it.packageName }
@@ -554,10 +712,10 @@ class CarRuntime(
     private var noticeSeq = 0L
 
     /** Keeps a notification (a message) for the notification centre. */
-    fun remember(title: String, text: String, icon: Bitmap?, actions: List<Pair<String, () -> Unit>>) {
+    fun remember(title: String, text: String, icon: Bitmap?, actions: List<Pair<String, () -> Unit>>, unseen: Boolean = true) {
         ui.history.add(0, CarNotice("h${++noticeSeq}", title, text, icon, actions))
         while (ui.history.size > 30) ui.history.removeAt(ui.history.lastIndex)
-        if ((ui.screen as? CarScreen.App)?.appId != NOTIFICATIONS_ID) ui.unseen++
+        if (unseen && (ui.screen as? CarScreen.App)?.appId != NOTIFICATIONS_ID) ui.unseen++
     }
 
     override fun notice(title: String, text: String) { notice(title, text, null) }
@@ -578,7 +736,7 @@ class CarRuntime(
                 CarAppKind.MEDIA -> {
                     ui.activeMediaAppId = app.id
                     settings.lastMediaApp = app.packageName
-                    media.apps.value.firstOrNull { it.packageName == app.packageName }?.let { media.select(it) }
+                    media.carApps.value.firstOrNull { it.packageName == app.packageName }?.let { media.select(it) }
                 }
                 CarAppKind.NAVIGATION -> {
                     ui.activeNavAppId = app.id
@@ -674,9 +832,12 @@ class CarRuntime(
     /** The whole car screen. */
     @Composable
     fun Root(modifier: Modifier = Modifier) {
-        val mediaApps by media.apps.collectAsState()
+        val mediaApps by media.carApps.collectAsState()
         CarTheme(night = ui.night) {
-            CompositionLocalProvider(LocalCarDimens provides LocalCarDimens.current) {
+            CompositionLocalProvider(
+                LocalCarDimens provides LocalCarDimens.current,
+                LocalCarIconShape provides carIconShape(ui.iconShape),
+            ) {
                 CarShell(
                     state = ui,
                     actions = actions,
@@ -688,7 +849,7 @@ class CarRuntime(
                             }
                             CarAppKind.MESSAGING -> MessagingScreen(app, ui.drivingRestricted, this, mod)
                             CarAppKind.PHONE -> PhoneScreen(this, ui.shellLayout == Settings.LAYOUT_DUSK, mod)
-                            CarAppKind.SETTINGS -> CarSettingsScreen(settings, mod)
+                            CarAppKind.SETTINGS -> CarSettingsScreen(settings, this, mod)
                             CarAppKind.NOTIFICATIONS -> NotificationsScreen(ui, mod)
                             CarAppKind.PHONE_SCREEN, CarAppKind.STANDALONE, CarAppKind.PROJECTED,
                             CarAppKind.OFFLINE_MAP, CarAppKind.BROWSER, CarAppKind.CAR_DATA, CarAppKind.EXIT ->
@@ -734,6 +895,7 @@ class CarRuntime(
         const val SETTINGS_ID = "car-settings"
         const val NOTIFICATIONS_ID = "notifications"
         const val EXIT_ID = "exit-to-car"
+        private const val HOME_NAV_PACKAGE = "com.google.android.apps.maps"
 
         /** Started runtimes, oldest first. Main thread. */
         private val running = ArrayList<CarRuntime>()

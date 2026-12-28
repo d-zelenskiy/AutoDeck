@@ -3,8 +3,12 @@ package dev.caraalink.carapp.fauto.ui.car
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -58,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import dev.caraalink.R
 import dev.caraalink.carapp.fauto.ui.theme.LocalCarDimens
+import dev.caraalink.carapp.fauto.ui.theme.LocalCarIconShape
 
 /**
  * Root of the car screen: AARE's one shell (a fixed rail, a persistent bottom bar, a dashboard
@@ -161,7 +166,10 @@ internal fun StandaloneNavCard(app: CarAppEntry, modifier: Modifier, onOpen: () 
         verticalArrangement = Arrangement.Center,
     ) {
         val icon = app.icon
-        if (icon != null) Image(icon.asImageBitmap(), null, Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)))
+        if (icon != null) Image(
+            icon.asImageBitmap(), null, Modifier.size(56.dp).clip(LocalCarIconShape.current),
+            colorFilter = if (app.monochromeIcon) ColorFilter.tint(MaterialTheme.colorScheme.onSurface, BlendMode.SrcIn) else null,
+        )
         else Icon(Icons.Rounded.Map, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(48.dp))
         Spacer(Modifier.height(16.dp))
         Text(app.label, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
@@ -211,12 +219,20 @@ private fun AppChip(app: CarAppEntry, onClick: () -> Unit) {
 }
 
 @Composable
-fun AppIcon(app: CarAppEntry, sizeDp: Int) {
+fun AppIcon(app: CarAppEntry, sizeDp: Int, tint: Color? = null) {
+    val mask = LocalCarIconShape.current
+    val glyphTint = tint ?: MaterialTheme.colorScheme.onSurface
     Box(contentAlignment = Alignment.BottomEnd) {
         if (app.icon != null) {
-            Image(app.icon.asImageBitmap(), app.label, Modifier.size(sizeDp.dp).clip(CircleShape))
+            // Monochrome pack glyphs already carry their own safe-zone padding and are never clipped
+            // to a shape; the shape belongs on the tile/container, not on the glyph itself.
+            val glyphModifier = if (app.monochromeIcon) Modifier.size(sizeDp.dp) else Modifier.size(sizeDp.dp).clip(mask)
+            Image(
+                app.icon.asImageBitmap(), app.label, glyphModifier,
+                colorFilter = if (app.monochromeIcon) ColorFilter.tint(glyphTint, BlendMode.SrcIn) else null,
+            )
         } else {
-            Box(Modifier.size(sizeDp.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(sizeDp.dp).clip(mask).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
                 Text(app.label.take(1), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
             }
         }
@@ -262,30 +278,54 @@ internal fun MediaCard(state: CarUiState, actions: CarActions, compact: Boolean,
             }
         }
         if (compact) {
-            Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Art(np, 80)
-                Spacer(Modifier.width(16.dp))
-                Column(Modifier.weight(1f)) { content() }
-                MediaButtons(np, actions)
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val wide = maxWidth >= 480.dp
+                if (wide) {
+                    Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Art(np, 80)
+                        Spacer(Modifier.width(16.dp))
+                        Column(Modifier.weight(1f)) { content() }
+                        MediaButtons(np, actions)
+                    }
+                } else {
+                    // Narrow compact card (Classic dashboard): stack text above the transport row so
+                    // the 76 dp buttons don't squeeze the title to zero width.
+                    Column(
+                        Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Art(np, 48)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) { content() }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { MediaButtons(np, actions) }
+                    }
+                }
             }
         } else {
-            Column(Modifier.fillMaxSize().padding(24.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Art(np, 72)
-                    Spacer(Modifier.width(16.dp))
-                    if (media != null) AppIcon(media, 28)
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val short = maxHeight < 340.dp
+                val pad = if (short) 16.dp else 24.dp
+                val artSize = if (short) 56 else 72
+                Column(Modifier.fillMaxSize().padding(pad)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Art(np, artSize)
+                        Spacer(Modifier.width(if (short) 12.dp else 16.dp))
+                        if (media != null) AppIcon(media, if (short) 24 else 28)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    content()
+                    Spacer(Modifier.height(if (short) 8.dp else 12.dp))
+                    if (np != null && np.durationMs > 0) {
+                        LinearProgressIndicator(
+                            progress = { (np.positionMs.toFloat() / np.durationMs).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(if (short) 4.dp else 6.dp).clip(RoundedCornerShape(3.dp)),
+                        )
+                        Spacer(Modifier.height(if (short) 6.dp else 12.dp))
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { MediaButtons(np, actions) }
                 }
-                Spacer(Modifier.weight(1f))
-                content()
-                Spacer(Modifier.height(12.dp))
-                if (np != null && np.durationMs > 0) {
-                    LinearProgressIndicator(
-                        progress = { (np.positionMs.toFloat() / np.durationMs).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-                    )
-                    Spacer(Modifier.height(12.dp))
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { MediaButtons(np, actions) }
             }
         }
     }
@@ -333,11 +373,17 @@ internal fun Launcher(state: CarUiState, actions: CarActions, modifier: Modifier
     ) {
         // Already in the user's order (CarRuntime.applyApps).
         items(state.apps, key = { it.id }) { app ->
+            val tileShape = LocalCarIconShape.current
             Column(
                 Modifier.clip(RoundedCornerShape(24.dp)).clickable { actions.openApp(app) }.padding(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                AppIcon(app, 80)
+                Box(
+                    Modifier.size(84.dp).clip(tileShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, tileShape),
+                    contentAlignment = Alignment.Center,
+                ) { AppIcon(app, 84) }
                 Spacer(Modifier.height(10.dp))
                 Text(app.label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -347,6 +393,13 @@ internal fun Launcher(state: CarUiState, actions: CarActions, modifier: Modifier
 
 // ---------------------------------------------------------------- notices
 
+/** Vertical inset for [NoticeOverlay] so it never sits on top of the call strip/card. */
+internal fun noticeOverlayTopInset(state: CarUiState): androidx.compose.ui.unit.Dp = when {
+    state.call?.ringing == true -> 200.dp
+    state.call != null -> 104.dp
+    else -> 0.dp
+}
+
 @Composable
 internal fun NoticeOverlay(state: CarUiState, actions: CarActions, modifier: Modifier) {
     val notice = state.notices.firstOrNull() ?: return
@@ -354,26 +407,39 @@ internal fun NoticeOverlay(state: CarUiState, actions: CarActions, modifier: Mod
         delay(8_000)
         actions.dismissNotice(notice)
     }
-    Row(
-        modifier.padding(16.dp).fillMaxWidth(0.6f).clip(RoundedCornerShape(28.dp))
+    Column(
+        modifier.padding(16.dp).fillMaxWidth(0.78f).clip(RoundedCornerShape(28.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHighest).padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (notice.icon != null) {
-            Image(notice.icon.asImageBitmap(), null, Modifier.size(56.dp).aspectRatio(1f).clip(CircleShape))
-            Spacer(Modifier.width(16.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (notice.icon != null) {
+                Image(notice.icon.asImageBitmap(), null, Modifier.size(56.dp).aspectRatio(1f).clip(CircleShape))
+                Spacer(Modifier.width(16.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(notice.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // While driving a message shows who wrote, not what: it can be read aloud instead.
+                Text(if (state.drivingRestricted && notice.message) stringResource(R.string.notif_new_message_placeholder) else notice.text,
+                    style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            RoundIcon(Icons.Rounded.Close, stringResource(R.string.common_dismiss), filled = false) { actions.dismissNotice(notice) }
         }
-        Column(Modifier.weight(1f)) {
-            Text(notice.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            // While driving a message shows who wrote, not what: it can be read aloud instead.
-            Text(if (state.drivingRestricted && notice.message) stringResource(R.string.notif_new_message_placeholder) else notice.text,
-                style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (notice.actions.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 8.dp).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                notice.actions.forEach { (label, run) ->
+                    Text(
+                        label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        modifier = Modifier.heightIn(min = 56.dp).clip(RoundedCornerShape(20.dp))
+                            .clickable { run(); actions.dismissNotice(notice) }.padding(horizontal = 16.dp, vertical = 12.dp),
+                    )
+                }
+            }
         }
-        notice.actions.forEach { (label, run) ->
-            Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.clip(RoundedCornerShape(20.dp)).clickable { run(); actions.dismissNotice(notice) }.padding(16.dp))
-        }
-        RoundIcon(Icons.Rounded.Close, stringResource(R.string.common_dismiss), filled = false) { actions.dismissNotice(notice) }
     }
 }

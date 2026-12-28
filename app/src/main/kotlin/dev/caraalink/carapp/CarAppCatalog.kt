@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Build
-import androidx.core.graphics.drawable.toBitmap
 
 /** A Car App Library app installed on the phone. */
 data class CarAppInfo(
@@ -37,6 +36,7 @@ data class CarAppInfo(
         val KNOWN_NAVIGATION_PACKAGES = setOf(
             "com.google.android.apps.maps", // Google Maps
             "com.waze",                     // Waze
+            "ru.dublgis.dgismobile",        // 2GIS
             "sa.hudhud.maps",                // HUDHUD Maps
             "com.sygic.aura",               // Sygic
             "com.here.app.maps",            // HERE WeGo
@@ -55,7 +55,7 @@ data class CarAppInfo(
 /** Finds Car App Library apps: services answering `androidx.car.app.CarAppService`. */
 object CarAppCatalog {
 
-    fun query(context: Context, iconSizePx: Int = 128): List<CarAppInfo> {
+    fun query(context: Context, iconSizePx: Int = 192): List<CarAppInfo> {
         val pm = context.packageManager
         val intent = Intent(CarAppInfo.SERVICE_ACTION)
         val flags = PackageManager.GET_META_DATA or PackageManager.GET_RESOLVED_FILTER
@@ -64,19 +64,34 @@ object CarAppCatalog {
         return found.mapNotNull { ri ->
             val si = ri.serviceInfo ?: return@mapNotNull null
             if (si.packageName == context.packageName) return@mapNotNull null
+            // Android Auto's own Car App services are its built-in UI, not apps another car host can launch.
+            if (si.packageName == ANDROID_AUTO_PACKAGE) return@mapNotNull null
+            // Only services we can actually bind: exported, and without a permission our app doesn't hold
+            // (Google Assistant's car services, for example, require gearhead's signature permission).
+            if (!si.exported) return@mapNotNull null
+            val required = si.permission
+            if (required != null && context.checkSelfPermission(required) != PackageManager.PERMISSION_GRANTED) {
+                return@mapNotNull null
+            }
+            val appInfo = si.applicationInfo ?: return@mapNotNull null
+            if (!appInfo.enabled) return@mapNotNull null
             val categories = buildSet {
                 ri.filter?.categoriesIterator()?.forEach { add(it) }
             }
-            val appInfo = si.applicationInfo
             val minApi = appInfo.metaData?.getInt(CarAppInfo.MIN_API_KEY, 0)?.takeIf { it > 0 }
                 ?: si.metaData?.getInt(CarAppInfo.MIN_API_KEY, 0) ?: 0
             CarAppInfo(
                 service = ComponentName(si.packageName, si.name),
                 label = (si.loadLabel(pm).takeIf { it.isNotBlank() } ?: appInfo.loadLabel(pm)).toString(),
-                icon = runCatching { si.loadIcon(pm).toBitmap(iconSizePx, iconSizePx) }.getOrNull(),
+                icon = AppIcons.load(context, si.packageName, iconSizePx),
                 categories = categories,
                 minApiLevel = minApi,
             )
-        }.distinctBy { it.service }
+        }
+            // One launcher tile per app, even when it publishes several Car App services.
+            .groupBy { it.packageName }
+            .map { (_, apps) -> apps.firstOrNull { CarAppInfo.CATEGORY_NAVIGATION in it.categories } ?: apps.first() }
     }
+
+    private const val ANDROID_AUTO_PACKAGE = "com.google.android.projection.gearhead"
 }

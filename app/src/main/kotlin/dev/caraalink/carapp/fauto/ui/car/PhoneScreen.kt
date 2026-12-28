@@ -2,6 +2,7 @@ package dev.caraalink.carapp.fauto.ui.car
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.CallLog
 import android.provider.ContactsContract
@@ -13,6 +14,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -59,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import dev.caraalink.MainActivity
 import dev.caraalink.R
 import dev.caraalink.carapp.fauto.car.Calls
 import dev.caraalink.carapp.fauto.host.CarRuntime
@@ -69,8 +72,11 @@ private class Callee(val name: String, val number: String, val detail: String, v
 
 private enum class PhoneTab(val labelRes: Int) { RECENTS(R.string.phone_tab_recents), CONTACTS(R.string.phone_tab_contacts), KEYPAD(R.string.phone_tab_keypad) }
 
-private val PERMISSIONS = listOf(Manifest.permission.CALL_PHONE, Manifest.permission.READ_CALL_LOG,
-    Manifest.permission.READ_CONTACTS, Manifest.permission.READ_PHONE_STATE)
+private val PERMISSIONS = listOf(Manifest.permission.CALL_PHONE, Manifest.permission.ANSWER_PHONE_CALLS,
+    Manifest.permission.READ_CALL_LOG, Manifest.permission.READ_CONTACTS, Manifest.permission.READ_PHONE_STATE)
+
+private fun Context.hasPhonePermissions() =
+    PERMISSIONS.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
 /**
  * Calls from the car, like Android Auto's phone app: recent calls, favourite contacts and a
@@ -86,9 +92,29 @@ private val PERMISSIONS = listOf(Manifest.permission.CALL_PHONE, Manifest.permis
 internal fun PhoneScreen(runtime: CarRuntime, duskLayout: Boolean = false, modifier: Modifier) {
     val context = LocalContext.current
     val driving = runtime.ui.drivingRestricted
-    if (PERMISSIONS.any { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) {
-        FautoPlaceholder(stringResource(R.string.phone_permissions_placeholder), loading = false,
-            icon = Icons.Rounded.Call, modifier = modifier.background(MaterialTheme.colorScheme.background))
+    var phonePermissions by remember { mutableStateOf(context.hasPhonePermissions()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(2_000)
+            phonePermissions = context.hasPhonePermissions()
+        }
+    }
+    if (!phonePermissions) {
+        FautoPlaceholder(
+            stringResource(R.string.phone_permissions_placeholder), loading = false,
+            icon = Icons.Rounded.Call, modifier = modifier.background(MaterialTheme.colorScheme.background),
+            action = {
+                CarPill(stringResource(R.string.permission_allow_on_phone), selected = true, onClick = {
+                    runCatching {
+                        context.startActivity(
+                            Intent(context, MainActivity::class.java)
+                                .putExtra(MainActivity.EXTRA_REQUEST_PERMISSIONS, true)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }
+                })
+            },
+        )
         return
     }
     var tab by remember { mutableStateOf(PhoneTab.RECENTS) }
@@ -135,15 +161,16 @@ internal fun PhoneScreen(runtime: CarRuntime, duskLayout: Boolean = false, modif
         return
     }
 
+    val activeTab = if (driving && tab == PhoneTab.KEYPAD) PhoneTab.RECENTS else tab
     Column(modifier.background(MaterialTheme.colorScheme.background).padding(horizontal = 24.dp)) {
         Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             PhoneTab.entries.forEach { t ->
-                if (t != PhoneTab.KEYPAD || !driving) CarPill(stringResource(t.labelRes), selected = tab == t, onClick = { tab = t })
+                if (t != PhoneTab.KEYPAD || !driving) CarPill(stringResource(t.labelRes), selected = activeTab == t, onClick = { tab = t })
             }
         }
         if (inCall && Calls.canEnd) InCallCard { Calls.end(context) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            when (if (driving && tab == PhoneTab.KEYPAD) PhoneTab.RECENTS else tab) {
+            when (activeTab) {
                 PhoneTab.RECENTS -> {
                     val recents by produceState<List<Callee>?>(null, reload) { value = withContext(Dispatchers.IO) { recents(context) } }
                     CalleeList(recents, stringResource(R.string.phone_no_recent_calls), call)
@@ -257,27 +284,34 @@ private fun CalleeRow(c: Callee, modifier: Modifier, onCall: (Callee) -> Unit) {
 private fun Keypad(onCall: (String) -> Unit) {
     var number by remember { mutableStateOf("") }
     val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#")
-    Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(end = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(number.ifEmpty { " " }, style = MaterialTheme.typography.displaySmall, maxLines = 1)
-            Spacer(Modifier.height(24.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(LocalCarDimens.current.touchTarget).clip(CircleShape).clickable { number = number.dropLast(1) }, contentAlignment = Alignment.Center) {
-                    Icon(Icons.AutoMirrored.Rounded.Backspace, stringResource(R.string.phone_keypad_delete))
-                }
-                Box(Modifier.size(LocalCarDimens.current.touchTarget + 8.dp).clip(CircleShape).background(Color(0xFF2E7D32))
-                    .clickable(enabled = number.isNotEmpty()) { onCall(number) }, contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Call, stringResource(R.string.common_call), tint = Color.White)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // 4 rows of keys must fit even inside the short Strada app area: shrink keys instead of
+        // clipping the bottom row.
+        val gap = 8.dp
+        val keyH = ((maxHeight - gap * 3) / 4).coerceIn(42.dp, 72.dp)
+        val compact = maxHeight < 260.dp
+        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(number.ifEmpty { " " }, style = MaterialTheme.typography.displaySmall, maxLines = 1)
+                Spacer(Modifier.height(if (compact) 12.dp else 24.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(LocalCarDimens.current.touchTarget).clip(CircleShape).clickable { number = number.dropLast(1) }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.AutoMirrored.Rounded.Backspace, stringResource(R.string.phone_keypad_delete))
+                    }
+                    Box(Modifier.size(LocalCarDimens.current.touchTarget + 8.dp).clip(CircleShape).background(Color(0xFF2E7D32))
+                        .clickable(enabled = number.isNotEmpty()) { onCall(number) }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Call, stringResource(R.string.common_call), tint = Color.White)
+                    }
                 }
             }
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            keys.chunked(3).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.forEach { k ->
-                        Box(Modifier.weight(1f).height(64.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            .clickable { if (number.length < 20) number += k }, contentAlignment = Alignment.Center) {
-                            Text(k, style = MaterialTheme.typography.headlineSmall)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(gap)) {
+                keys.chunked(3).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        row.forEach { k ->
+                            Box(Modifier.weight(1f).height(keyH).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .clickable { if (number.length < 20) number += k }, contentAlignment = Alignment.Center) {
+                                Text(k, style = MaterialTheme.typography.headlineSmall)
+                            }
                         }
                     }
                 }

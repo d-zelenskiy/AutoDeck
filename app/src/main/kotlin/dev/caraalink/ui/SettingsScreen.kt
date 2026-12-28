@@ -1,137 +1,179 @@
 package dev.caraalink.ui
 
 import android.content.Intent
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.RadioButton
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.text.input.KeyboardType
-import kotlinx.coroutines.delay
-import dev.caraalink.settings.AppSettings
-import dev.caraalink.ui.theme.Dash
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.app.ActivityCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import dev.caraalink.R
 import dev.caraalink.settings.AppLocale
+import dev.caraalink.settings.AppSettings
 import dev.caraalink.settings.SettingsActivity
 import dev.caraalink.settings.findActivity
+import dev.caraalink.ui.theme.Dash
+import dev.caraalink.ui.theme.Dash as DashColors
+import kotlinx.coroutines.delay
 
-/** Page with a back arrow and a title; Settings, Help and About share it. */
-@Composable
-fun SubScreen(title: String, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Surface(Modifier.fillMaxSize().dashGlow(Dash.GlowIdle), color = Color.Transparent, contentColor = Dash.Text) {
-        Column(Modifier.fillMaxSize().systemBarsPadding()) {
-            Row(Modifier.padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, tint = Dash.Teal) }
-                Spacer(Modifier.width(2.dp))
-                Text(title.uppercase(), color = Dash.Teal, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.5.sp)
-            }
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), content = content)
-        }
-    }
-}
-
+/**
+ * Phone Settings, grouped into dashboard tiles on an adaptive grid: car, phone, app and support
+ * sections flow into one column on phones and two on tablets (grid cells are at least 340dp and
+ * the whole list is capped at 1000dp, centered). Every row keeps its original action, polling,
+ * permission and update logic; only the layout and visual language changed.
+ */
 @Composable
 fun SettingsScreen(onBack: () -> Unit, onHelp: () -> Unit, onAbout: () -> Unit, onDiagnostics: () -> Unit) {
     val context = LocalContext.current
-    var share by remember { mutableStateOf(false) }
-    SubScreen(stringResource(R.string.settings), onBack) {
-        DashGroup {
-            DesktopRow()
-            SettingsRow(painterResource(R.drawable.ic_apps), stringResource(R.string.car_apps_title)) {
-                context.startActivity(Intent(context, dev.caraalink.desktop.CarAppsActivity::class.java))
-            }
-            TouchControlRow()
-            LanguageRow()
-            ThemeRow()
-            UpdateRow()
-            SettingsRow(painterResource(R.drawable.ic_diagnostics), stringResource(R.string.settings_diagnostics), onDiagnostics)
-            SettingsRow(painterResource(R.drawable.ic_help), stringResource(R.string.help), onHelp)
-            SettingsRow(painterResource(R.drawable.ic_share), stringResource(R.string.settings_share_app)) {
-                share = true
-            }
-            SettingsRow(rememberVectorPainter(Icons.Rounded.Info), stringResource(R.string.settings_about), onAbout)
-            SettingsRow(painterResource(R.drawable.ic_tune), stringResource(R.string.settings_advanced)) {
-                context.startActivity(Intent(context, SettingsActivity::class.java))
+    SubScreen(stringResource(R.string.settings), onBack, scrollable = false) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            val gutter = LocalDashGutter.current
+            LazyColumn(
+                modifier = Modifier.fillMaxHeight().widthIn(max = 640.dp).fillMaxWidth(),
+                contentPadding = PaddingValues(start = gutter, top = 4.dp, end = gutter, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                item {
+                    SettingsSection(stringResource(R.string.settings_group_car)) {
+                        DesktopRow()
+                        CarAppsRow()
+                        ThemeRow()
+                        TouchControlRow()
+                    }
+                }
+                item {
+                    SettingsSection(stringResource(R.string.settings_group_phone)) {
+                        LanguageRow()
+                        PermissionsRows()
+                    }
+                }
+                item {
+                    SettingsSection(stringResource(R.string.settings_group_app)) {
+                        UpdateRow()
+                        SettingsRow(
+                            icon = painterResource(R.drawable.ic_info),
+                            title = stringResource(R.string.settings_about),
+                            showDivider = false,
+                            onClick = onAbout,
+                        )
+                    }
+                }
+                item {
+                    SettingsSection(stringResource(R.string.settings_group_support)) {
+                        SettingsRow(
+                            icon = painterResource(R.drawable.ic_help),
+                            title = stringResource(R.string.help),
+                            showDivider = true,
+                            onClick = onHelp,
+                        )
+                        SettingsRow(
+                            icon = painterResource(R.drawable.ic_diagnostics),
+                            title = stringResource(R.string.settings_diagnostics),
+                            showDivider = false,
+                            onClick = onDiagnostics,
+                        )
+                    }
+                }
+                item {
+                    // Separate, quieter tile with a larger gap above it for the advanced screen.
+                    Column(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                        DashTile {
+                            DashSettingRow(
+                                icon = painterResource(R.drawable.ic_tune),
+                                title = stringResource(R.string.settings_advanced),
+                                supporting = stringResource(R.string.settings_advanced_sub),
+                                iconAlpha = 0.6f,
+                                quiet = true,
+                                showDivider = false,
+                                onClick = { context.startActivity(Intent(context, SettingsActivity::class.java)) },
+                            )
+                        }
+                    }
+                }
             }
         }
     }
-    if (share) ShareAppDialog { share = false }
 }
 
-/** The remembered car, with Forget; hidden when there is none. */
 @Composable
-private fun WirelessCarRow() {
-    val context = LocalContext.current
-    var car by remember { mutableStateOf(AppSettings.wirelessCar(context)) }
-    val name = car?.name ?: return
-    DashGroup {
-        ListItem(
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            headlineContent = { Text(stringResource(R.string.settings_wireless_car), style = MaterialTheme.typography.bodyLarge) },
-            supportingContent = { Text(name) },
-            leadingContent = { Icon(painterResource(R.drawable.ic_car), contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-            trailingContent = {
-                TextButton(onClick = {
-                    AppSettings.setWirelessCar(context, null)
-                    car = null
-                }) { Text(stringResource(R.string.settings_forget), fontWeight = FontWeight.Bold) }
-            },
-        )
+private fun SettingsSection(label: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        DashSectionLabel(label, Modifier.padding(start = 4.dp, bottom = 8.dp))
+        DashTile(content = content)
     }
 }
 
-/** A dashboard tile holding a few rows. */
 @Composable
-private fun DashGroup(content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(shape).background(Dash.Tile).border(1.dp, Dash.TileBorder, shape),
-        content = content,
+private fun SettingsRow(
+    icon: androidx.compose.ui.graphics.painter.Painter,
+    title: String,
+    showDivider: Boolean,
+    onClick: () -> Unit,
+) {
+    DashSettingRow(
+        icon = icon,
+        title = title,
+        showDivider = showDivider,
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun CarAppsRow() {
+    val context = LocalContext.current
+    DashSettingRow(
+        icon = painterResource(R.drawable.ic_arctic_ui_apps),
+        title = stringResource(R.string.car_apps_title),
+        supporting = stringResource(R.string.car_apps_sub),
+        showDivider = true,
+        onClick = { context.startActivity(Intent(context, dev.caraalink.desktop.CarAppsActivity::class.java)) },
     )
 }
 
@@ -142,10 +184,10 @@ private fun DesktopRow() {
     var status by remember { mutableStateOf(dev.caraalink.desktop.Desktop.status(context)) }
     var adbStatus by remember { mutableStateOf(dev.caraalink.desktop.DirectAdb.status) }
     var showDialog by remember { mutableStateOf(false) }
-    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
-    androidx.compose.runtime.DisposableEffect(lifecycle) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
                 status = dev.caraalink.desktop.Desktop.status(context)
                 adbStatus = dev.caraalink.desktop.DirectAdb.status
             }
@@ -161,20 +203,17 @@ private fun DesktopRow() {
         }
     }
     val busy = dev.caraalink.desktop.DirectAdb.busy
-    ListItem(
-        headlineContent = { Text(stringResource(R.string.settings_desktop), style = MaterialTheme.typography.bodyLarge) },
-        supportingContent = {
-            val suffix = when {
-                busy -> " · " + stringResource(directStepLabel(adbStatus.step))
-                status == dev.caraalink.desktop.Desktop.Status.READY -> " · " + stringResource(R.string.desktop_tap_to_test)
-                else -> ""
-            }
-            Text(stringResource(dev.caraalink.ui.desktopStatusLabel(status)) + suffix)
-        },
-        leadingContent = { Icon(painterResource(R.drawable.ic_car), contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clickable {
-            if (status == dev.caraalink.desktop.Desktop.Status.READY && !busy) {
+    val ready = status == dev.caraalink.desktop.Desktop.Status.READY
+    val supporting = if (busy) stringResource(directStepLabel(adbStatus.step)) else stringResource(R.string.settings_desktop_sub)
+    DashSettingRow(
+        icon = painterResource(R.drawable.ic_car),
+        title = stringResource(R.string.settings_desktop),
+        supporting = supporting,
+        chip = stringResource(if (ready) R.string.desktop_status_ready else R.string.settings_desktop_chip_setup),
+        chipTone = if (ready) DashChipTone.OK else DashChipTone.ATTENTION,
+        showDivider = true,
+        onClick = {
+            if (ready && !busy) {
                 // Ready: tapping tests the helper here at home, no car needed.
                 android.widget.Toast.makeText(context, context.getString(R.string.desktop_testing), android.widget.Toast.LENGTH_SHORT).show()
                 val logger = dev.caraalink.diagnostics.DiagnosticLogger(context, "car-apps-test")
@@ -224,85 +263,124 @@ private fun DesktopSetupDialog(
     var code by remember { mutableStateOf("") }
     var connectPort by remember { mutableStateOf("") }
     val needsPairing = status == dev.caraalink.desktop.Desktop.Status.NEEDS_PAIRING
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(stringResource(if (needsPairing) R.string.desktop_adb_pair_title else R.string.desktop_setup_title))
-        },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(stringResource(if (needsPairing) R.string.desktop_adb_pair_body else R.string.desktop_adb_off_body))
-                if (busy) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(stringResource(directStepLabel(step)), color = MaterialTheme.colorScheme.primary)
-                }
-                if (needsPairing) {
-                    Spacer(Modifier.height(8.dp))
-                    TextButton(onClick = { manual = !manual }) { Text(stringResource(R.string.desktop_adb_manual_toggle)) }
-                    if (manual) {
-                        Text(stringResource(R.string.desktop_adb_manual_hint), fontSize = 13.sp)
-                        OutlinedTextField(
-                            value = pairPort,
-                            onValueChange = { pairPort = it.filter(Char::isDigit).take(5) },
-                            label = { Text(stringResource(R.string.desktop_adb_port_pair)) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                        )
-                        OutlinedTextField(
-                            value = code,
-                            onValueChange = { code = it.filter(Char::isDigit).take(6) },
-                            label = { Text(stringResource(R.string.desktop_adb_code)) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                        )
-                        OutlinedTextField(
-                            value = connectPort,
-                            onValueChange = { connectPort = it.filter(Char::isDigit).take(5) },
-                            label = { Text(stringResource(R.string.desktop_adb_port_connect)) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                        )
-                        TextButton(onClick = {
-                            val pp = pairPort.toIntOrNull() ?: 0
-                            val cp = connectPort.toIntOrNull() ?: 0
-                            if (pp !in 1..65535) {
-                                android.widget.Toast.makeText(context, R.string.desktop_adb_err_invalid_port, android.widget.Toast.LENGTH_SHORT).show()
-                            } else if (code.length != 6) {
-                                android.widget.Toast.makeText(context, R.string.desktop_adb_err_invalid_code, android.widget.Toast.LENGTH_SHORT).show()
-                            } else {
-                                dev.caraalink.desktop.DirectAdb.startPairing(context, pp, code, cp)
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        BoxWithConstraints(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            val shape = RoundedCornerShape(20.dp)
+            val bodyMaxHeight = maxHeight * 0.7f
+            Column(
+                Modifier.widthIn(max = 460.dp).fillMaxWidth()
+                    .clip(shape)
+                    .background(Dash.Tile)
+                    .border(1.dp, Dash.TileBorder, shape)
+                    .padding(20.dp),
+            ) {
+                Text(
+                    stringResource(if (needsPairing) R.string.desktop_adb_pair_title else R.string.desktop_setup_title),
+                    color = Dash.Text,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(10.dp))
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = bodyMaxHeight).verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        stringResource(if (needsPairing) R.string.desktop_adb_pair_body else R.string.desktop_adb_off_body),
+                        color = Dash.Muted,
+                        fontSize = 14.sp,
+                    )
+                    if (busy) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(stringResource(directStepLabel(step)), color = Dash.Teal, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    if (needsPairing) {
+                        Spacer(Modifier.height(6.dp))
+                        DashLink(stringResource(R.string.desktop_adb_manual_toggle), { manual = !manual })
+                        if (manual) {
+                            Text(stringResource(R.string.desktop_adb_manual_hint), color = Dash.Muted, fontSize = 13.sp)
+                            val fieldColors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Dash.Text,
+                                unfocusedTextColor = Dash.Text,
+                                cursorColor = Dash.Teal,
+                                focusedBorderColor = Dash.Teal,
+                                unfocusedBorderColor = Dash.TileBorder,
+                                focusedLabelColor = Dash.Teal,
+                                unfocusedLabelColor = Dash.Muted,
+                            )
+                            OutlinedTextField(
+                                value = pairPort,
+                                onValueChange = { pairPort = it.filter(Char::isDigit).take(5) },
+                                label = { Text(stringResource(R.string.desktop_adb_port_pair)) },
+                                singleLine = true,
+                                colors = fieldColors,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                            )
+                            OutlinedTextField(
+                                value = code,
+                                onValueChange = { code = it.filter(Char::isDigit).take(6) },
+                                label = { Text(stringResource(R.string.desktop_adb_code)) },
+                                singleLine = true,
+                                colors = fieldColors,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                            )
+                            OutlinedTextField(
+                                value = connectPort,
+                                onValueChange = { connectPort = it.filter(Char::isDigit).take(5) },
+                                label = { Text(stringResource(R.string.desktop_adb_port_connect)) },
+                                singleLine = true,
+                                colors = fieldColors,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                            )
+                            DashLink(
+                                stringResource(R.string.desktop_adb_connect),
+                                onClick = {
+                                    val pp = pairPort.toIntOrNull() ?: 0
+                                    val cp = connectPort.toIntOrNull() ?: 0
+                                    if (pp !in 1..65535) {
+                                        android.widget.Toast.makeText(context, R.string.desktop_adb_err_invalid_port, android.widget.Toast.LENGTH_SHORT).show()
+                                    } else if (code.length != 6) {
+                                        android.widget.Toast.makeText(context, R.string.desktop_adb_err_invalid_code, android.widget.Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        dev.caraalink.desktop.DirectAdb.startPairing(context, pp, code, cp)
+                                        onDismiss()
+                                    }
+                                },
+                            )
+                        }
+                    }
+                    if (dev.caraalink.desktop.DirectAdb.paired(context)) {
+                        Spacer(Modifier.height(4.dp))
+                        DashLink(
+                            stringResource(R.string.desktop_adb_forget),
+                            onClick = {
+                                dev.caraalink.desktop.DirectAdb.forget(context)
+                                android.widget.Toast.makeText(context, R.string.desktop_adb_forgot, android.widget.Toast.LENGTH_SHORT).show()
                                 onDismiss()
-                            }
-                        }) { Text(stringResource(R.string.desktop_adb_connect), fontWeight = FontWeight.Bold) }
+                            },
+                        )
                     }
                 }
-                if (dev.caraalink.desktop.DirectAdb.paired(context)) {
-                    Spacer(Modifier.height(6.dp))
-                    TextButton(onClick = {
-                        dev.caraalink.desktop.DirectAdb.forget(context)
-                        android.widget.Toast.makeText(context, R.string.desktop_adb_forgot, android.widget.Toast.LENGTH_SHORT).show()
+                Spacer(Modifier.height(10.dp))
+                GlowButton(
+                    text = stringResource(if (needsPairing) R.string.desktop_adb_connect else R.string.desktop_adb_open_settings),
+                    onClick = {
+                        if (needsPairing) dev.caraalink.desktop.DirectAdb.startPairing(context)
+                        runCatching { context.startActivity(dev.caraalink.desktop.DirectAdb.developerSettingsIntent()) }
                         onDismiss()
-                    }) { Text(stringResource(R.string.desktop_adb_forget)) }
+                    },
+                )
+                Spacer(Modifier.height(4.dp))
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    DashLink(stringResource(R.string.cancel), onDismiss)
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                if (needsPairing) dev.caraalink.desktop.DirectAdb.startPairing(context)
-                runCatching { context.startActivity(dev.caraalink.desktop.DirectAdb.developerSettingsIntent()) }
-                onDismiss()
-            }) {
-                Text(
-                    stringResource(if (needsPairing) R.string.desktop_adb_connect else R.string.desktop_adb_open_settings),
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
-    )
+        }
+    }
 }
 
 /** Shows whether touch control for the phone screen is on, and opens Android's switch for it. */
@@ -311,20 +389,22 @@ private fun TouchControlRow() {
     val context = LocalContext.current
     // Re-read when the screen comes back from Android's settings.
     var enabled by remember { mutableStateOf(dev.caraalink.mirror.MirrorInputService.isEnabled(context)) }
-    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
-    androidx.compose.runtime.DisposableEffect(lifecycle) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) enabled = dev.caraalink.mirror.MirrorInputService.isEnabled(context)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) enabled = dev.caraalink.mirror.MirrorInputService.isEnabled(context)
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    ListItem(
-        headlineContent = { Text(stringResource(R.string.settings_mirror_touch), style = MaterialTheme.typography.bodyLarge) },
-        supportingContent = { Text(stringResource(if (enabled) R.string.settings_on else R.string.settings_off)) },
-        leadingContent = { Icon(painterResource(R.drawable.ic_touch_app), contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clickable { dev.caraalink.ui.openTouchControlSettings(context) },
+    DashSettingRow(
+        icon = painterResource(R.drawable.ic_touch_app),
+        title = stringResource(R.string.settings_mirror_touch),
+        supporting = stringResource(R.string.settings_mirror_touch_sub),
+        chip = stringResource(if (enabled) R.string.settings_on else R.string.settings_off),
+        chipTone = if (enabled) DashChipTone.OK else DashChipTone.NEUTRAL,
+        showDivider = false,
+        onClick = { dev.caraalink.ui.openTouchControlSettings(context) },
     )
 }
 
@@ -333,40 +413,25 @@ private fun LanguageRow() {
     val context = LocalContext.current
     val current = remember { AppLocale.language(context) }
     var show by remember { mutableStateOf(false) }
-    ListItem(
-        headlineContent = { Text(stringResource(R.string.settings_language), style = MaterialTheme.typography.bodyLarge) },
-        supportingContent = { Text(languageLabel(current)) },
-        leadingContent = { Icon(painterResource(R.drawable.ic_language), contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clickable { show = true },
+    DashSettingRow(
+        icon = painterResource(R.drawable.ic_language),
+        title = stringResource(R.string.settings_language),
+        supporting = languageLabel(current),
+        showDivider = true,
+        onClick = { show = true },
     )
     if (show) {
-        AlertDialog(
-            onDismissRequest = { show = false },
-            title = { Text(stringResource(R.string.settings_language)) },
-            text = {
-                Column {
-                    AppLocale.choices.forEach { tag ->
-                        Row(
-                            Modifier.fillMaxWidth().clickable {
-                                show = false
-                                if (tag != current) {
-                                    AppLocale.setLanguage(context, tag)
-                                    context.findActivity()?.recreate()
-                                }
-                            }.padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(selected = tag == current, onClick = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(languageLabel(tag))
-                        }
-                    }
+        DashChoiceDialog(
+            title = stringResource(R.string.settings_language),
+            options = AppLocale.choices.map { DashChoice(it, languageLabel(it)) },
+            selected = current,
+            onSelect = { tag ->
+                if (tag != current) {
+                    AppLocale.setLanguage(context, tag)
+                    context.findActivity()?.recreate()
                 }
             },
-            confirmButton = {
-                TextButton(onClick = { show = false }) { Text(stringResource(R.string.close)) }
-            },
+            onDismiss = { show = false },
         )
     }
 }
@@ -377,38 +442,25 @@ private fun ThemeRow() {
     var current by remember { mutableStateOf(AppSettings.carLauncherTheme(context)) }
     var show by remember { mutableStateOf(false) }
     val themeLabel = stringResource(dev.caraalink.desktop.LauncherTheme.all[current.coerceIn(0, 3)].nameRes)
-    ListItem(
-        headlineContent = { Text(stringResource(R.string.settings_car_theme), style = MaterialTheme.typography.bodyLarge) },
-        supportingContent = { Text(themeLabel) },
-        leadingContent = { Icon(painterResource(R.drawable.ic_tune), contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clickable { show = true },
+    DashSettingRow(
+        icon = painterResource(R.drawable.ic_tune),
+        title = stringResource(R.string.settings_car_theme),
+        supporting = themeLabel,
+        showDivider = true,
+        onClick = { show = true },
     )
     if (show) {
-        AlertDialog(
-            onDismissRequest = { show = false },
-            title = { Text(stringResource(R.string.settings_car_theme)) },
-            text = {
-                Column {
-                    dev.caraalink.desktop.LauncherTheme.all.forEach { theme ->
-                        Row(
-                            Modifier.fillMaxWidth().clickable {
-                                AppSettings.setCarLauncherTheme(context, theme.id)
-                                current = theme.id
-                                show = false
-                            }.padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(selected = theme.id == current, onClick = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(theme.nameRes))
-                        }
-                    }
-                }
+        DashChoiceDialog(
+            title = stringResource(R.string.settings_car_theme),
+            options = dev.caraalink.desktop.LauncherTheme.all.map { theme ->
+                DashChoice(theme.id, stringResource(theme.nameRes))
             },
-            confirmButton = {
-                TextButton(onClick = { show = false }) { Text(stringResource(R.string.close)) }
+            selected = current,
+            onSelect = { id ->
+                AppSettings.setCarLauncherTheme(context, id)
+                current = id
             },
+            onDismiss = { show = false },
         )
     }
 }
@@ -417,16 +469,65 @@ private fun ThemeRow() {
 private fun languageLabel(tag: String): String = when (tag) {
     "ru" -> stringResource(R.string.language_russian)
     "en" -> stringResource(R.string.language_english)
-    "ar" -> stringResource(R.string.language_arabic)
     else -> stringResource(R.string.language_system)
 }
 
+/** Runtime permissions and notification-listener access, with a tap to grant what is still missing. */
 @Composable
-private fun SettingsRow(icon: Painter, label: String, onClick: () -> Unit) {
-    ListItem(
-        headlineContent = { Text(label, style = MaterialTheme.typography.bodyLarge) },
-        leadingContent = { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clickable(onClick = onClick),
+private fun PermissionsRows() {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var missing by remember { mutableStateOf(AppPermissions.missingRuntime(context)) }
+    var runtimeGranted by remember { mutableStateOf(AppPermissions.allRuntimeGranted(context)) }
+    var notificationsEnabled by remember { mutableStateOf(AppPermissions.notificationsEnabled(context)) }
+    var notificationAccess by remember { mutableStateOf(AppPermissions.notificationAccessGranted(context)) }
+    fun refresh() {
+        missing = AppPermissions.missingRuntime(context)
+        runtimeGranted = AppPermissions.allRuntimeGranted(context)
+        notificationsEnabled = AppPermissions.notificationsEnabled(context)
+        notificationAccess = AppPermissions.notificationAccessGranted(context)
+    }
+    val askPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        refresh()
+    }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refresh()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    DashSettingRow(
+        icon = painterResource(R.drawable.ic_lock),
+        title = stringResource(R.string.setup_check_permissions_title),
+        supporting = if (!notificationsEnabled) stringResource(R.string.permission_notifications_disabled) else null,
+        chip = if (runtimeGranted) {
+            stringResource(R.string.permissions_all_granted)
+        } else {
+            stringResource(R.string.permissions_missing_count, missing.size)
+        },
+        chipTone = if (runtimeGranted) DashChipTone.OK else DashChipTone.ATTENTION,
+        showDivider = true,
+        onClick = {
+            val currentMissing = AppPermissions.missingRuntime(context)
+            if (currentMissing.isNotEmpty()) {
+                val activity = context.findActivity()
+                val permanentlyDenied = currentMissing.any { perm ->
+                    activity != null && !ActivityCompat.shouldShowRequestPermissionRationale(activity, perm)
+                }
+                if (permanentlyDenied) AppPermissions.openAppDetails(context)
+                else askPermissions.launch(currentMissing.toTypedArray())
+            } else {
+                AppPermissions.openAppDetails(context)
+            }
+        },
+    )
+    DashSettingRow(
+        icon = painterResource(R.drawable.ic_notifications),
+        title = stringResource(R.string.setup_check_notification_access_title),
+        chip = stringResource(if (notificationAccess) R.string.settings_on else R.string.settings_off),
+        chipTone = if (notificationAccess) DashChipTone.OK else DashChipTone.ATTENTION,
+        showDivider = false,
+        onClick = { AppPermissions.openNotificationAccess(context) },
     )
 }

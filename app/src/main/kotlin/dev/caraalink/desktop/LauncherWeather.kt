@@ -1,6 +1,7 @@
 package dev.caraalink.desktop
 
 import android.content.Context
+import dev.caraalink.R
 import android.location.Geocoder
 import org.json.JSONObject
 import java.io.IOException
@@ -20,9 +21,7 @@ object LauncherWeather {
         val weatherCode: Int,
         val city: String?,
     ) {
-        val windDir: String get() = windDirection(windDeg)
         val pressureMm: Int get() = (pressureHpa * 0.750062).roundToInt()
-        val condition: String get() = conditionLabel(weatherCode, tempC)
     }
 
     fun fetch(context: Context, lat: Double, lon: Double): Weather {
@@ -63,22 +62,28 @@ object LauncherWeather {
         }
     }
 
-    fun windDirection(degrees: Int): String {
-        val dirs = listOf("С", "СВ", "В", "ЮВ", "Ю", "ЮЗ", "З", "СЗ")
+    fun windDirection(context: Context, degrees: Int): String {
+        val dirs = listOf(
+            R.string.launcher_wind_n, R.string.launcher_wind_ne, R.string.launcher_wind_e, R.string.launcher_wind_se,
+            R.string.launcher_wind_s, R.string.launcher_wind_sw, R.string.launcher_wind_w, R.string.launcher_wind_nw,
+        ).map { context.getString(it) }
         val normalized = ((degrees % 360) + 360) % 360
         return dirs[(((normalized + 22.5) / 45.0).toInt()) % 8]
     }
 
-    fun conditionLabel(code: Int, tempC: Double): String = when (code) {
-        0 -> "ЯСНО"
-        1, 2 -> "ОБЛАЧНО"
-        3 -> "ПАСМУРНО"
-        45, 48 -> "ТУМАН"
-        51, 53, 55, 56, 57 -> "МОРОСЬ"
-        61, 63, 65, 66, 67 -> "ДОЖДЬ"
-        71, 73, 75, 77, 85, 86 -> "СНЕГ"
-        80, 81, 82 -> "ЛИВЕНЬ"
-        95, 96, 99 -> "ГРОЗА"
-        else -> if (tempC <= 0) "МОРОЗ" else "N/A"
+    fun conditionLabel(context: Context, code: Int, tempC: Double): String {
+        val res = when (code) {
+            0 -> R.string.launcher_weather_clear
+            1, 2 -> R.string.launcher_weather_cloudy
+            3 -> R.string.launcher_weather_overcast
+            45, 48 -> R.string.launcher_weather_fog
+            51, 53, 55, 56, 57 -> R.string.launcher_weather_drizzle
+            61, 63, 65, 66, 67 -> R.string.launcher_weather_rain
+            71, 73, 75, 77, 85, 86 -> R.string.launcher_weather_snow
+            80, 81, 82 -> R.string.launcher_weather_shower
+            95, 96, 99 -> R.string.launcher_weather_storm
+            else -> if (tempC <= 0) R.string.launcher_weather_frost else R.string.launcher_weather_unknown
+        }
+        return context.getString(res)
     }
 }

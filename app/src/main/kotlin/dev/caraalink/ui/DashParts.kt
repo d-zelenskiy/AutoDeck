@@ -19,10 +19,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Settings
@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -45,6 +46,8 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.caraalink.R
@@ -55,6 +58,78 @@ enum class RingMode { IDLE, SPIN, FULL, ALERT }
 /** The dashboard's soft light behind the ring; its colour follows the status. */
 fun Modifier.dashGlow(glow: Color): Modifier = background(Dash.Background).drawBehind {
     drawRect(Brush.radialGradient(listOf(glow, Dash.Background), center = Offset(size.width / 2, size.height * 0.3f), radius = size.width * 1.1f))
+}
+
+/** Uppercase dashboard overline, with trailing tracking offset so it stays optically centred. */
+@Composable
+fun DashOverline(
+    text: String,
+    color: Color,
+    modifier: Modifier = Modifier,
+    fontSize: TextUnit = 11.sp,
+    textAlign: TextAlign = TextAlign.Center,
+) {
+    Text(
+        text.uppercase(),
+        color = color,
+        fontSize = fontSize,
+        fontWeight = FontWeight.ExtraBold,
+        letterSpacing = 1.4.sp,
+        textAlign = textAlign,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.offset(x = 0.7.dp),
+    )
+}
+
+enum class OrbMode { IDLE, SPIN, FULL }
+
+/** The compact status orb: orb-local glow, icon-only centre, and no alarm colour on Home. */
+@Composable
+fun StatusOrb(
+    mode: OrbMode,
+    icon: Painter,
+    modifier: Modifier = Modifier,
+    iconTint: Color = if (mode == OrbMode.IDLE) Dash.Muted else Dash.Text,
+) {
+    val motion = rememberInfiniteTransition(label = "orb")
+    val angle by motion.animateFloat(0f, 360f, infiniteRepeatable(tween(1400, easing = LinearEasing)), label = "orb-spin")
+    val breath by motion.animateFloat(0.55f, 1f, infiniteRepeatable(tween(1800), RepeatMode.Reverse), label = "orb-breath")
+    Box(modifier.size(104.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val stroke = 6.5.dp.toPx()
+            val inset = 8.dp.toPx()
+            val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
+            val topLeft = Offset(inset, inset)
+            val glowCenter = Offset(size.width / 2, size.height / 2)
+            val glowColor = if (mode == OrbMode.IDLE) Dash.GlowIdle else Dash.GlowTeal
+            val glowAlpha = when (mode) {
+                OrbMode.IDLE -> 0.75f
+                OrbMode.SPIN -> 0.7f
+                OrbMode.FULL -> 0.85f * breath
+            }
+            // Orb-local radial light, clipped to the orb itself instead of the whole screen.
+            drawCircle(
+                brush = Brush.radialGradient(listOf(glowColor, Color.Transparent), center = glowCenter, radius = size.minDimension * 0.5f),
+                radius = size.minDimension * 0.5f,
+                alpha = glowAlpha,
+            )
+            drawArc(Dash.Track, 0f, 360f, false, topLeft, arcSize, style = Stroke(stroke))
+            val brush = Brush.sweepGradient(listOf(Dash.Teal, Dash.Cyan, Dash.Teal))
+            if (mode == OrbMode.IDLE) {
+                drawArc(brush, 0f, 360f, false, topLeft, arcSize, alpha = 0.24f, style = Stroke(stroke, cap = StrokeCap.Round))
+                return@Canvas
+            }
+            val sweep = if (mode == OrbMode.SPIN) 95f else 360f
+            val arcGlow = if (mode == OrbMode.SPIN) 0.35f else 0.3f * breath
+            rotate(if (mode == OrbMode.SPIN) angle else -90f) {
+                drawArc(brush, 0f, sweep, false, topLeft, arcSize, alpha = arcGlow * 0.5f, style = Stroke(stroke * 3f, cap = StrokeCap.Round))
+                drawArc(brush, 0f, sweep, false, topLeft, arcSize, alpha = arcGlow, style = Stroke(stroke * 1.8f, cap = StrokeCap.Round))
+                drawArc(brush, 0f, sweep, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+            }
+        }
+        Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(36.dp))
+    }
 }
 
 /** The status ring: spins while searching, fills and breathes when connected, turns amber when it needs the driver. */
@@ -73,7 +148,7 @@ fun StatusRing(mode: RingMode, icon: Painter, label: String, modifier: Modifier 
         Canvas(Modifier.fillMaxSize()) {
             val width = 11.dp.toPx()
             val inset = 14.dp.toPx()
-            val arcSize = androidx.compose.ui.geometry.Size(size.width - inset * 2, size.height - inset * 2)
+            val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
             val topLeft = Offset(inset, inset)
             drawArc(Dash.Track, 0f, 360f, false, topLeft, arcSize, style = Stroke(width))
             if (mode == RingMode.IDLE) return@Canvas
@@ -131,11 +206,12 @@ fun GlowButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier)
     Box(
         modifier
             .fillMaxWidth()
-            .height(54.dp)
+            .heightIn(min = 54.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(Dash.Teal.copy(alpha = 0.07f))
             .border(BorderStroke(1.5.dp, Dash.Teal.copy(alpha = 0.85f)), RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(text, color = Dash.Teal, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
@@ -148,26 +224,65 @@ fun AmberButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
     Box(
         modifier
             .fillMaxWidth()
-            .height(54.dp)
+            .heightIn(min = 54.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(Brush.horizontalGradient(listOf(Dash.Amber, Dash.Orange)))
-            .clickable(onClick = onClick),
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(text, color = Color(0xFF1A0F02), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
     }
 }
 
-/** The quiet secondary action under the main one. */
+/** Neutral dashboard tile button with a quiet border; expands for long/RTL labels. */
+@Composable
+fun TileButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    val shape = RoundedCornerShape(16.dp)
+    Box(
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = 54.dp)
+            .clip(shape)
+            .background(Dash.Tile)
+            .border(BorderStroke(1.5.dp, Dash.Teal.copy(alpha = 0.32f)), shape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            color = if (enabled) Dash.Text else Dash.Muted,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** The quiet secondary action under the main one; at least 48dp tall for touch. */
 @Composable
 fun DashLink(text: String, onClick: () -> Unit) {
-    Text(
-        text,
-        color = Dash.Teal,
-        fontSize = 14.sp,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp),
-    )
+    Box(
+        Modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            color = Dash.Teal,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 /** "AA BRIDGE" wordmark with the settings gear. */

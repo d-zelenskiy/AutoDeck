@@ -307,7 +307,7 @@ private fun NavRail(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                painterResource(R.drawable.ic_m3_car), contentDescription = stringResource(R.string.mirror_back_to_aa),
+                painterResource(R.drawable.ic_m3_car), contentDescription = stringResource(R.string.hud_back),
                 tint = c.onPrimaryContainer, modifier = Modifier.size(28.dp),
             )
         }
@@ -367,7 +367,7 @@ private fun NavBottomBar(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                painterResource(R.drawable.ic_m3_car), contentDescription = stringResource(R.string.mirror_back_to_aa),
+                painterResource(R.drawable.ic_m3_car), contentDescription = stringResource(R.string.hud_back),
                 tint = c.onPrimaryContainer, modifier = Modifier.size(24.dp),
             )
         }
@@ -642,7 +642,7 @@ private fun SpeedCard(c: LauncherColors, speedKmh: Float?, modifier: Modifier) {
                     Modifier.clip(RoundedCornerShape(999.dp)).background(c.secondaryContainer)
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
-                    Text("D • AUTO", color = c.onSecondaryContainer, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.launcher_gear_auto), color = c.onSecondaryContainer, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
                 Box(
                     Modifier.size(30.dp).clip(CircleShape).border(3.dp, Color(0xFFE53935), CircleShape),
@@ -684,7 +684,7 @@ private fun WeatherCard(c: LauncherColors, weather: LauncherWeather.Weather?, er
     val temp = weather?.tempC?.roundToInt()
     val tempText = if (temp == null) "—°" else "$temp°".replace("-", "−")
     val desc = when {
-        weather != null -> weather.condition.lowercase(Locale.getDefault()).replaceFirstChar { it.uppercase() }
+        weather != null -> LauncherWeather.conditionLabel(androidx.compose.ui.platform.LocalContext.current, weather.weatherCode, weather.tempC).lowercase(Locale.getDefault()).replaceFirstChar { it.uppercase() }
         error == "NO_PERM" -> stringResource(R.string.launcher_weather_no_perm)
         error == "NO_GPS" -> stringResource(R.string.launcher_weather_no_gps)
         error == "OFFLINE" -> stringResource(R.string.launcher_weather_offline)
