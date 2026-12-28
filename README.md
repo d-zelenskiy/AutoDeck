@@ -36,6 +36,35 @@
 - Кнопка **Android Auto** на панели лаунчера переключает экран автомобиля на саму сессию Android Auto без её перезапуска.
 - Если Wi‑Fi ADB ещё не настроен, AutoDeck запускает обычный экран Android Auto — настроить Wi‑Fi ADB можно в настройках приложения.
 
+## Скриншоты
+
+<p align="center">
+  <img src="screenshots/autodeck_launcher.png" alt="Классический лаунчер AutoDeck на экране автомобиля" width="900">
+</p>
+
+<p align="center"><sub>Классический лаунчер AutoDeck на экране автомобиля</sub></p>
+
+<table align="center">
+  <tr>
+    <td align="center" width="25%">
+      <img src="screenshots/theme_home_light.png" alt="Главный экран приложения на телефоне в светлой теме" width="220"><br>
+      <sub>Главный экран приложения в светлой теме</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="screenshots/launcher_light.png" alt="Лаунчер приложений в светлой теме" width="220"><br>
+      <sub>Лаунчер приложений в светлой теме</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="screenshots/theme_dialog_dark.png" alt="Выбор темы экрана — тёмная тема" width="220"><br>
+      <sub>Выбор темы экрана — тёмная тема</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="screenshots/theme_dialog_light.png" alt="Выбор темы экрана — светлая тема" width="220"><br>
+      <sub>Выбор темы экрана — светлая тема</sub>
+    </td>
+  </tr>
+</table>
+
 ## Работа с выключенным экраном телефона
 
 - Подключение к автомобилю по USB, экран телефона, фоновая сессия Android Auto и лаунчер приложений работают внутри `UsbLinkForegroundService` с `PARTIAL_WAKE_LOCK` — экран телефона можно гасить/блокировать.
