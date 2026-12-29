@@ -48,7 +48,7 @@
         <SwitchPreferenceCompat
             android:key="video_dpi_auto"
             android:title="Автоопределение DPI"
-            android:summary="Использовать собственную плотность экрана телефона для сессии AA"
+            android:summary="Плотность масштабируется под разрешение кадра (720p ~213 dpi, 1080p ~320 dpi)"
             android:defaultValue="true" />
         <EditTextPreference
             android:key="video_dpi_manual"

@@ -3,12 +3,17 @@ package dev.caraalink.aa
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.WindowManager
 import android.widget.FrameLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import dev.caraalink.diagnostics.DiagnosticLogger
 import dev.caraalink.media.PlaybackStopper
 
@@ -88,30 +93,46 @@ class AaPreviewActivity : Activity() {
         // size than what's really arriving silently fails to produce frames.
         val config = AaServiceDiscovery.configFromSettings(this, preview = true)
 
+        // Draw edge-to-edge with a black background, but pad the content to the safe area
+        // (status bar, navigation/gesture bar, display cutout) so system chrome never covers
+        // the AA top/bottom bars. The system bars stay visible.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        val content = FrameLayout(this)
+        root.addView(content, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val safe = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+            )
+            if (v.paddingLeft != safe.left || v.paddingTop != safe.top ||
+                v.paddingRight != safe.right || v.paddingBottom != safe.bottom
+            ) {
+                v.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            }
+            insets
+        }
         val surfaceView = SurfaceView(this)
-        root.addView(surfaceView, FrameLayout.LayoutParams(1, 1, Gravity.CENTER))
+        content.addView(surfaceView, FrameLayout.LayoutParams(1, 1, Gravity.CENTER))
 
-        // AA only offers 16:9-family resolutions, but a modern phone's own
-        // screen is nowhere close to 16:9 in either orientation -- FIT
-        // (honouring the owner's car setting, meant for the car's own
-        // panel) made that mismatch visible as letterbox bars, worse-looking
-        // in landscape even though the actual proportional mismatch is the
-        // same in both orientations. Car Preview always crops to fill
-        // instead, same tradeoff FILL mode already makes for a real car's
-        // odd-aspect panel -- this is a dev preview tool, not meant to
-        // reproduce the car's exact letterboxing.
-        root.clipChildren = true
-        root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+        // Fit (contain) the whole AA frame: scale by the smaller ratio and center it in the
+        // safe content area, leaving black letterbox bars instead of cropping the AA top/bottom
+        // bars to fill the phone's taller screen. The SurfaceView's own size/physical pixels
+        // still map linearly to the negotiated AA resolution below, so touch stays accurate.
+        content.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
             val targetW = config.resolution.width.toFloat()
             val targetH = config.resolution.height.toFloat()
             val availW = v.width
             val availH = v.height
             if (availW <= 0 || availH <= 0) return@addOnLayoutChangeListener
-            val scale = maxOf(availW / targetW, availH / targetH)
+            val scale = minOf(availW / targetW, availH / targetH)
             val lp = surfaceView.layoutParams as FrameLayout.LayoutParams
-            val newW = (targetW * scale).toInt()
-            val newH = (targetH * scale).toInt()
+            val newW = (targetW * scale).toInt().coerceAtLeast(1)
+            val newH = (targetH * scale).toInt().coerceAtLeast(1)
             if (lp.width != newW || lp.height != newH) {
                 lp.width = newW
                 lp.height = newH
@@ -181,6 +202,7 @@ class AaPreviewActivity : Activity() {
         dev.caraalink.diagnostics.PerfStats.attachHud(this, root)
 
         setContentView(root)
+        ViewCompat.requestApplyInsets(root)
     }
 
     override fun onBackPressed() {

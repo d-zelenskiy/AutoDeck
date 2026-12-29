@@ -254,8 +254,9 @@
     <string name="car_profiles_delete">Delete</string>
     <string name="car_profiles_loaded">Loaded \"%1$s\" -- reconnecting if AA is active</string>
     <string name="car_profiles_deleted">Deleted \"%1$s\"</string>
-    <string name="dpi_auto_summary">Scale density to the chosen resolution (currently sending density=%1$d)</string>
-    <string name="dpi_manual_summary">Only used when auto-detect is off (currently sending density=%1$d)</string>
+    <string name="dpi_auto_summary">Density scales with the frame resolution (currently sending density=%1$d)</string>
+    <string name="dpi_auto_summary_split">Density scales with the frame resolution (preview: %1$d dpi, car: %2$d dpi)</string>
+    <string name="dpi_manual_summary">Only used when auto-detect is off (manual value: %1$d dpi)</string>
 
     <!-- Developer tools -->
     <string name="dev_tools_title">Developer tools</string>
@@ -959,6 +960,7 @@
     <string name="media_error_stopped">%1$s stopped</string>
     <string name="media_error_load_list">Could not load this list</string>
     <string name="media_error_search">Search failed</string>
+    <string name="media_error_search_app">Could not search in %1$s</string>
     <string name="media_error_reported">%1$s reported an error</string>
     <string name="media_error_sign_in">Sign in to %1$s on your phone</string>
     <string name="media_error_premium">%1$s needs a premium account</string>

@@ -41,6 +41,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -78,15 +79,20 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.MediaItem
 import dev.caraalink.R
 import dev.caraalink.carapp.fauto.ui.car.LocalSpatialSkin
 import dev.caraalink.carapp.fauto.ui.car.LocalSpatialWindowChrome
+import dev.caraalink.carapp.fauto.ui.car.SpatialBarAction
+import dev.caraalink.carapp.fauto.ui.car.SpatialBarBack
+import dev.caraalink.carapp.fauto.ui.car.SpatialBarTab
 import dev.caraalink.carapp.fauto.ui.car.SpatialGlassSurface
 import dev.caraalink.carapp.fauto.ui.car.SpatialInnerShape
 import dev.caraalink.carapp.fauto.ui.car.SpatialOuterShape
 import dev.caraalink.carapp.fauto.ui.car.carFocusHighlight
+import dev.caraalink.carapp.fauto.ui.car.SpatialScreenScaffold
 import dev.caraalink.carapp.fauto.ui.car.spatialPill
 import dev.caraalink.carapp.fauto.ui.theme.LocalCarDimens
 import dev.caraalink.ui.theme.spatial.liquidGlass
@@ -108,8 +114,38 @@ internal fun MediaAppScreen(
     val connection = current?.takeIf { it.app.service == app.service }
     val skin = LocalSpatialSkin.current
     if (connection == null) {
-        val placeholderModifier = if (skin != null) modifier else modifier.background(MaterialTheme.colorScheme.background)
-        Placeholder(stringResource(R.string.media_connecting_to, app.label), loading = true, modifier = placeholderModifier)
+        if (skin != null) {
+            val backLabel = stringResource(R.string.common_back)
+            val chrome = LocalSpatialWindowChrome.current
+            val leading: @Composable () -> Unit = if (chrome.active) {
+                {
+                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        AppBadge(app, 44)
+                    }
+                }
+            } else {
+                { SpatialBarBack(skin, backLabel, onExit) }
+            }
+            SpatialScreenScaffold(
+                skin = skin,
+                modifier = modifier,
+                leading = leading,
+                title = app.label,
+                content = {
+                    Placeholder(
+                        stringResource(R.string.media_connecting_to, app.label),
+                        loading = true,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                },
+            )
+        } else {
+            Placeholder(
+                stringResource(R.string.media_connecting_to, app.label),
+                loading = true,
+                modifier = modifier.background(MaterialTheme.colorScheme.background),
+            )
+        }
         return
     }
     val ui = remember(connection) { hub.uiFor(connection) }
@@ -168,38 +204,27 @@ internal fun MediaAppScreen(
     }
 
     val rootModifier = if (skin != null) modifier else modifier.background(MaterialTheme.colorScheme.background)
-    Box(rootModifier) {
-        if (skin == null) {
-            AnimatedVisibility(
-                visible = backdropVisible,
-                enter = fadeIn(tween(160)),
-                exit = fadeOut(tween(120)),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                Crossfade(targetState = backdropArt, animationSpec = tween(400), label = "media-backdrop-art") { art ->
-                    MediaBackdrop(art)
-                }
-            }
-        }
-        Column(Modifier.fillMaxSize()) {
-            // No background or divider: the screen backdrop (or flat base) shows behind the bar.
-            TopBar(
-                app, ui, status, source, onBack,
-                queueVisible = if (restrictedFallback) restrictedQueue else ui.view == MediaView.QUEUE,
-            )
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (restrictedFallback && failed != null) {
-                    RestrictedMediaBody(
-                        hub = hub,
-                        app = app,
-                        error = failed.error,
-                        session = restrictedSession,
-                        ui = ui,
-                        onRetry = connection::retry,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    return@Box
-                }
+    val windowChrome = LocalSpatialWindowChrome.current
+    val inWindow = windowChrome.active
+    // Restricted fallback player/error inside a Spatial window: no top bar (the window menu
+    // handles close/full/replace) and the player fills the full window height. The compact player
+    // header reserves the window-chrome end inset so its More button never collides with the menu.
+    val hideBar = skin != null && restrictedFallback && !restrictedQueue && inWindow
+    val headerEndInset = if (hideBar) windowChrome.topEndInset else 0.dp
+    val mediaContent: @Composable () -> Unit = {
+        Box(Modifier.fillMaxSize()) {
+            if (restrictedFallback && failed != null) {
+                RestrictedMediaBody(
+                    hub = hub,
+                    app = app,
+                    error = failed.error,
+                    session = restrictedSession,
+                    ui = ui,
+                    onRetry = connection::retry,
+                    headerEndInset = headerEndInset,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
                 AnimatedContent(
                     targetState = ui.view,
                     transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
@@ -213,6 +238,111 @@ internal fun MediaAppScreen(
                     }
                 }
             }
+        }
+    }
+    if (skin == null) {
+        Box(rootModifier) {
+            AnimatedVisibility(
+                visible = backdropVisible,
+                enter = fadeIn(tween(160)),
+                exit = fadeOut(tween(120)),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                Crossfade(targetState = backdropArt, animationSpec = tween(400), label = "media-backdrop-art") { art ->
+                    MediaBackdrop(art)
+                }
+            }
+            Column(Modifier.fillMaxSize()) {
+                // No background or divider: the screen backdrop (or flat base) shows behind the bar.
+                TopBar(
+                    app, ui, status, source, onBack,
+                    queueVisible = if (restrictedFallback) restrictedQueue else ui.view == MediaView.QUEUE,
+                )
+                Box(Modifier.weight(1f).fillMaxWidth()) { mediaContent() }
+            }
+        }
+    } else {
+        val tabs = ui.tabs
+        val ready = status as? MediaConnection.Status.Ready
+        val backLabel = stringResource(R.string.common_back)
+        val showTabs = !restrictedQueue && !restrictedFallback && ui.view == MediaView.BROWSE &&
+            ui.stack.isEmpty() && !tabs.isNullOrEmpty()
+        val barTitle: String? = when {
+            restrictedQueue -> stringResource(R.string.media_queue_title)
+            restrictedFallback -> app.label
+            ui.view == MediaView.NOW_PLAYING -> if (inWindow) null else app.label
+            ui.view == MediaView.QUEUE -> stringResource(R.string.media_queue_title)
+            ui.view == MediaView.SEARCH -> ui.query.ifEmpty { stringResource(R.string.media_search_app, app.label) }
+            ui.stack.isNotEmpty() -> ui.stack.last().title
+            showTabs -> null
+            else -> app.label
+        }
+        val browseAction = SpatialBarAction(
+            icon = Icons.Rounded.LibraryMusic,
+            label = stringResource(R.string.media_action_browse),
+            onClick = { ui.view = MediaView.BROWSE },
+        )
+        val barPrimary = if (ui.view == MediaView.NOW_PLAYING && !restrictedFallback) browseAction else null
+        val barActions = if (ui.view == MediaView.BROWSE && !restrictedFallback && ready?.searchSupported == true) {
+            listOf(
+                SpatialBarAction(
+                    icon = Icons.Rounded.Search,
+                    label = stringResource(R.string.media_action_search),
+                    onClick = { ui.view = MediaView.SEARCH },
+                ),
+            )
+        } else {
+            emptyList()
+        }
+        val barChip: (@Composable () -> Unit)? = if (
+            ui.view == MediaView.BROWSE && !restrictedFallback && source.info != null
+        ) {
+            { NowPlayingChip(source) { ui.view = MediaView.NOW_PLAYING } }
+        } else {
+            null
+        }
+        val barTabs: (@Composable RowScope.() -> Unit)? = if (showTabs && tabs != null) {
+            {
+                tabs.forEachIndexed { i, item ->
+                    SpatialBarTab(
+                        skin = skin,
+                        label = item.titleText,
+                        selected = i == ui.tab,
+                        onClick = { ui.selectTab(i) },
+                    )
+                }
+            }
+        } else {
+            null
+        }
+        // Spatial window root (browse with empty stack, connecting): no dead back arrow; the
+        // window menu's Close leaves. Nested views and the player keep back (player -> browse,
+        // restricted queue -> player). Fullscreen always shows back.
+        val rootWindow = inWindow && !restrictedFallback && !ui.canGoBack
+        val leading: @Composable () -> Unit = if (rootWindow) {
+            {
+                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    AppBadge(app, 44)
+                }
+            }
+        } else {
+            { SpatialBarBack(skin, backLabel, onBack) }
+        }
+        Box(rootModifier) {
+            SpatialScreenScaffold(
+                skin = skin,
+                modifier = Modifier.fillMaxSize(),
+                leading = leading,
+                title = barTitle,
+                tabs = barTabs,
+                primary = barPrimary,
+                actions = barActions,
+                accentChip = barChip,
+                barVisible = !hideBar,
+                content = {
+                    Box(Modifier.fillMaxSize()) { mediaContent() }
+                },
+            )
         }
     }
 }
@@ -288,6 +418,7 @@ private fun RestrictedMediaBody(
     ui: MediaUi,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    headerEndInset: Dp = 0.dp,
 ) {
     if (session != null) {
         val state by session.state.collectAsState()
@@ -296,32 +427,46 @@ private fun RestrictedMediaBody(
         } else {
             NowPlayingView(hub, session, state, { view ->
                 if (view == MediaView.QUEUE) ui.view = MediaView.QUEUE else onRetry()
-            }, app)
+            }, app, headerEndInset = headerEndInset)
         }
         return
     }
     val context = LocalContext.current
     val skin = LocalSpatialSkin.current
     val baseModifier = if (skin != null) modifier else modifier.background(MaterialTheme.colorScheme.background)
-    Column(
-        baseModifier.padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        AppBadge(app, 72)
-        Spacer(Modifier.height(20.dp))
-        Text(error.message, style = MaterialTheme.typography.titleLarge, color = skin?.tokens?.ink ?: Color.Unspecified, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(12.dp))
-        Text(
-            stringResource(R.string.media_restricted_hint),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(24.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Pill(stringResource(R.string.media_open_on_phone), selected = true, onClick = { openOnPhone(context, app.packageName) })
-            Pill(stringResource(R.string.media_action_retry), selected = false, onClick = onRetry)
+    // Short displays (e.g. 1024x540 fullscreen above the bottom bar) or narrow windows: tighten
+    // the spacing/icon so the whole hint and both actions fit; very short heights still scroll.
+    BoxWithConstraints(baseModifier) {
+        val compact = maxHeight < 420.dp
+        val badgeSize = if (compact) 48 else 72
+        val outer = if (compact) 16.dp else 32.dp
+        val gapIcon = if (compact) 8.dp else 20.dp
+        val gapTitle = if (compact) 8.dp else 12.dp
+        val gapActions = if (compact) 12.dp else 24.dp
+        val scroll = rememberScrollState()
+        Column(
+            Modifier.fillMaxWidth()
+                .verticalScroll(scroll)
+                .heightIn(min = maxHeight)
+                .padding(horizontal = outer, vertical = outer),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            AppBadge(app, badgeSize)
+            Spacer(Modifier.height(gapIcon))
+            Text(error.message, style = MaterialTheme.typography.titleLarge, color = skin?.tokens?.ink ?: Color.Unspecified, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(gapTitle))
+            Text(
+                stringResource(R.string.media_restricted_hint),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(gapActions))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Pill(stringResource(R.string.media_open_on_phone), selected = true, onClick = { openOnPhone(context, app.packageName) })
+                Pill(stringResource(R.string.media_action_retry), selected = false, onClick = onRetry)
+            }
         }
     }
 }

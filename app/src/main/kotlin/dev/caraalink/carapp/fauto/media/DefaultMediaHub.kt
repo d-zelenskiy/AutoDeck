@@ -67,6 +67,8 @@ class DefaultMediaHub(
 
     private val _current = MutableStateFlow<PlaybackSource?>(null)
     private val _playback = MutableStateFlow<PlaybackInfo?>(null)
+    /** Spatial active media package: when non-null only that app's sources may drive transport. */
+    private val _targetPackage = MutableStateFlow<String?>(null)
 
     override val apps: StateFlow<List<MediaApp>> = discovery.apps
 
@@ -104,13 +106,24 @@ class DefaultMediaHub(
                 pairs.map { (s, st) -> Triple(s, st, false) }
             }
         }
-        combine(ours, others) { a, b -> a + b }.collect { all ->
-            val key = pickSource(all.map { (s, st, failed) -> st.candidate(s, failed) }, _current.value?.key)
+        combine(ours, others, _targetPackage) { a, b, targetPkg -> (a + b) to targetPkg }.collect { (all, targetPkg) ->
+            val candidates = all.map { (s, st, failed) -> st.candidate(s, failed) }
+            // Spatial: only the active media window app may be "current" / now-playing, so a
+            // different app that happens to be playing can never steal the transport/voice target.
+            val scoped = if (targetPkg != null) candidates.filter { it.packageName == targetPkg } else candidates
+            val key = pickSource(scoped, _current.value?.key)
             val pick = all.firstOrNull { it.first.key == key }
             _current.value = pick?.first
             _playback.value = pick?.second?.info
         }
     }
+
+    override fun setTargetPackage(packageName: String?) {
+        if (_targetPackage.value != packageName) _targetPackage.value = packageName
+    }
+
+    override fun isTransportPlaying(): Boolean =
+        target()?.state?.value?.isPlayingNow() == true
 
     override fun select(app: MediaApp) {
         val c = _connection.value
@@ -144,6 +157,18 @@ class DefaultMediaHub(
 
     /** Transport goes to what is shown as playing, else to our connection, else a usable session. */
     private fun target(): PlaybackSource? {
+        val targetPkg = _targetPackage.value
+        if (targetPkg != null) {
+            // Spatial: never fall back to another app's playing session; use only the active
+            // window app's connection or its own session (mirroring restricted-app handling below).
+            _current.value?.takeIf { it.packageName == targetPkg && usable(it) }?.let { return it }
+            val c = _connection.value?.takeIf { it.packageName == targetPkg }
+            if (c != null) {
+                if (usable(c)) return c
+                return tracker.sources.value.firstOrNull { it.packageName == targetPkg } ?: c
+            }
+            return tracker.sources.value.firstOrNull { it.packageName == targetPkg }
+        }
         _current.value?.takeIf(::usable)?.let { return it }
         val c = _connection.value
         if (c != null) {
@@ -200,6 +225,7 @@ class DefaultMediaHub(
         ui = null
         _current.value = null
         _playback.value = null
+        _targetPackage.value = null
         scope.cancel()
     }
 }

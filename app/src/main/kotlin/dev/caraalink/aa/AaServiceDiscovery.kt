@@ -139,13 +139,11 @@ object AaServiceDiscovery {
      */
     /**
      * [preview] is true only for the on-phone Car Preview test screen, never
-     * for a real car. The auto-DPI formula below keeps AA's logical UI width
-     * constant (~541dp) regardless of which resolution is picked, which is
-     * the right calibration for a real car panel -- but Car Preview then
-     * scales that same buffer up to fill the *phone's* much bigger screen,
-     * so UI drawn for a small car panel's dp-width ends up looking tiny
-     * relative to the phone. Declaring the phone's own real density instead
-     * makes the preview look like a normal-sized app on it.
+     * for a real car. Preview only affects orientation/resolution selection
+     * (and the previous note about phone density is obsolete): declared DPI
+     * always follows the actual frame resolution via [AppSettings.videoDpi],
+     * so preview and real-car sessions use the same honest density for the
+     * same resolution (e.g. 1920x1080 -> 320, 1280x720 -> 213).
      */
     fun configFromSettings(context: Context, preview: Boolean = false): Config {
         // Car orientation/resolution settings (and CarScreenInfo, which only
@@ -201,14 +199,10 @@ object AaServiceDiscovery {
             defaultRes
         }
         val frameRate = if (AppSettings.frameRate(context) >= 60) FPS_60 else FPS_30
-        // Same principle as Custom resolution above: a manually-set DPI is
-        // still the owner's explicit choice, honoured in preview too --
-        // only the *auto* case gets overridden with the phone's own density.
-        val density = if (preview && AppSettings.videoDpiAuto(context)) {
-            context.resources.displayMetrics.densityDpi
-        } else {
-            AppSettings.videoDpi(context, resolution.width, resolution.height)
-        }
+        // Density always scales with the frame resolution for auto mode (and is the
+        // clamped manual value when auto is off); preview no longer substitutes the
+        // phone's own display density, so Settings and preview agree on what is sent.
+        val density = AppSettings.videoDpi(context, resolution.width, resolution.height)
         // Advertise the touchscreen at the CONTENT size, not the full video
         // frame -- confirmed from mrmees/open-android-auto's own docs
         // (docs/video-resolution.md, GPL-3.0, facts only): "Touches in the

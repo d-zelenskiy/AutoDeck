@@ -251,8 +251,9 @@
     <string name="car_profiles_delete">Удалить</string>
     <string name="car_profiles_loaded">Загружено «%1$s» — Android Auto переподключится, если активен</string>
     <string name="car_profiles_deleted">Удалено «%1$s»</string>
-    <string name="dpi_auto_summary">Масштабировать плотность под выбранное разрешение (сейчас отправляется density=%1$d)</string>
-    <string name="dpi_manual_summary">Используется только при выключенном автодетекте (сейчас отправляется density=%1$d)</string>
+    <string name="dpi_auto_summary">Плотность масштабируется под разрешение кадра (сейчас отправляется density=%1$d)</string>
+    <string name="dpi_auto_summary_split">Плотность масштабируется под разрешение кадра (сейчас: превью %1$d dpi, авто %2$d dpi)</string>
+    <string name="dpi_manual_summary">Используется только при выключенном автодетекте (ручное значение: %1$d dpi)</string>
 
     <!-- Developer tools -->
     <string name="dev_tools_title">Инструменты разработчика</string>
@@ -956,6 +957,7 @@
     <string name="media_error_stopped">%1$s остановлен</string>
     <string name="media_error_load_list">Не удалось загрузить этот список</string>
     <string name="media_error_search">Поиск не удался</string>
+    <string name="media_error_search_app">Не удалось выполнить поиск в %1$s</string>
     <string name="media_error_reported">%1$s сообщил об ошибке</string>
     <string name="media_error_sign_in">Войдите в %1$s на телефоне</string>
     <string name="media_error_premium">%1$s требует премиум-аккаунт</string>

@@ -158,7 +158,7 @@ object AppSettings {
     fun videoDpiAuto(context: Context): Boolean = prefs(context).getBoolean("video_dpi_auto", true)
 
     fun manualVideoDpi(context: Context): Int =
-        prefs(context).getString("video_dpi_manual", "160")?.toIntOrNull() ?: 160
+        (prefs(context).getString("video_dpi_manual", "160")?.toIntOrNull() ?: 160).coerceIn(120, 640)
 
     fun audioSampleRateHz(context: Context): Int =
         prefs(context).getString("audio_sample_rate", "48000")?.toIntOrNull() ?: 48000

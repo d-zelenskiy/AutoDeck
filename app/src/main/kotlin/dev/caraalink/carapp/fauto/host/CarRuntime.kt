@@ -243,6 +243,21 @@ class CarRuntime(
         // Before the removal: the screen fading out recomposes on it and would otherwise bind the app again.
         finished += id
         connections.remove(id)
+        if (explicitNavOverrideId == id) explicitNavOverrideId = null
+        if (explicitMediaOverrideId == id) explicitMediaOverrideId = null
+        if (settings.lastNavApp == app.info.packageName) settings.lastNavApp = null
+        if (settings.lastMediaApp == app.info.packageName) settings.lastMediaApp = null
+        // Close Spatial windows showing the finished app (explicit slots); auto slots re-resolve
+        // to another app now that the finished app is excluded from activeNav/app lists.
+        if (ui.spatialSlotA == id) {
+            ui.spatialSlotA = Settings.SPATIAL_SLOT_NONE
+            settings.spatialSlotA = Settings.SPATIAL_SLOT_NONE
+        }
+        if (ui.spatialSlotB == id) {
+            ui.spatialSlotB = Settings.SPATIAL_SLOT_NONE
+            settings.spatialSlotB = Settings.SPATIAL_SLOT_NONE
+        }
+        syncSpatialActiveApps()
     }
 
     /** The app whose trip the dashboard and the cluster show. */
@@ -253,7 +268,11 @@ class CarRuntime(
         // One navigation at a time, as in Android Auto: the other app is told to stop.
         connections.values.filter { it !== app && it.navigating }.forEach { it.stopNavigation() }
         navigatingApp = app
-        idOf(app)?.let { ui.activeNavAppId = it; settings.lastNavApp = app.info.packageName }
+        idOf(app)?.let {
+            explicitNavOverrideId = it
+            ui.activeNavAppId = it
+            settings.lastNavApp = app.info.packageName
+        }
     }
 
     override fun navigationEnded(app: CarAppConnection) {
@@ -320,6 +339,9 @@ class CarRuntime(
 
     /** Applies the theme and bar position settings (also when they change during a drive). */
     private fun applyScreenSettings() {
+        val prevSlotA = ui.spatialSlotA
+        val prevSlotB = ui.spatialSlotB
+        val prevStyle = ui.shellStyle
         val night = when (settings.carTheme) {
             Settings.THEME_DARK -> true
             Settings.THEME_LIGHT -> false
@@ -372,6 +394,88 @@ class CarRuntime(
         ui.railAutoHide = settings.railAutoHide
         ui.homeMapMusicDefault = settings.homeMapMusicDefault
         ui.musicWidgetSize = settings.musicWidgetSize
+        if (ui.spatialSlotA != prevSlotA || ui.spatialSlotB != prevSlotB || ui.shellStyle != prevStyle) {
+            // Window slots/style changed: the window selection becomes the source of truth again.
+            explicitNavOverrideId = null
+            explicitMediaOverrideId = null
+        }
+        syncSpatialActiveApps()
+    }
+
+    // Explicit app selections (opening a rail/launcher/fullscreen app, choose-home-nav, an app
+    // starting navigation) win over the Spatial window sync until the windows themselves change.
+    private var explicitNavOverrideId: String? = null
+    private var explicitMediaOverrideId: String? = null
+
+    /**
+     * Spatial window apps are the source of truth for the active media/navigation selection:
+     * the rail tabs, voice/transport references and last-used settings follow the first resolved
+     * Spatial window of each kind (slot 0 then slot 1 display order). No-op on other styles and
+     * loop-safe: lastMediaApp/lastNavApp are not listened to by settingsListener. Finished apps
+     * and their windows are never selected, and an explicit selection for a kind is not
+     * overwritten by a background sync.
+     */
+    private fun syncSpatialActiveApps(skipNav: Boolean = false, skipMedia: Boolean = false) {
+        if (ui.shellStyle != Settings.STYLE_SPATIAL) {
+            media.setTargetPackage(null)
+            return
+        }
+        val windows = spatialResolvedWindows(ui).filter { it.app.id !in finished }
+        if (!skipNav) {
+            fun isNavEntry(e: CarAppEntry?): Boolean =
+                e != null && (e.isNav || e.kind == CarAppKind.PROJECTED || e.kind == CarAppKind.OFFLINE_MAP)
+            val override = explicitNavOverrideId?.takeIf { isNavEntry(ui.app(it)) && it !in finished }
+            if (explicitNavOverrideId != null && override == null) explicitNavOverrideId = null
+            if (override != null) {
+                if (ui.activeNavAppId != override) ui.activeNavAppId = override
+            } else {
+                val navWindow = windows.firstOrNull { it.app.isNav }?.app
+                if (navWindow != null) {
+                    if (ui.activeNavAppId != navWindow.id) ui.activeNavAppId = navWindow.id
+                    if (settings.lastNavApp != navWindow.packageName) settings.lastNavApp = navWindow.packageName
+                } else {
+                    val validActive = ui.app(ui.activeNavAppId)?.takeIf { isNavEntry(it) && it.id !in finished }
+                    if (validActive == null) {
+                        val fallback = ui.apps.firstOrNull { isNavEntry(it) && it.id !in finished }
+                        ui.activeNavAppId = fallback?.id
+                        if (fallback != null) {
+                            if (settings.lastNavApp != fallback.packageName) settings.lastNavApp = fallback.packageName
+                        } else if (settings.lastNavApp != null &&
+                            ui.apps.none { it.packageName == settings.lastNavApp && it.id !in finished }
+                        ) {
+                            settings.lastNavApp = null
+                        }
+                    }
+                }
+            }
+        }
+        if (!skipMedia) {
+            val override = explicitMediaOverrideId?.takeIf { ui.app(it)?.kind == CarAppKind.MEDIA && it !in finished }
+            if (explicitMediaOverrideId != null && override == null) explicitMediaOverrideId = null
+            if (override != null) {
+                if (ui.activeMediaAppId != override) ui.activeMediaAppId = override
+            } else {
+                val mediaWindow = windows.firstOrNull { it.app.kind == CarAppKind.MEDIA }?.app
+                if (mediaWindow != null) {
+                    if (ui.activeMediaAppId != mediaWindow.id) ui.activeMediaAppId = mediaWindow.id
+                    if (settings.lastMediaApp != mediaWindow.packageName) settings.lastMediaApp = mediaWindow.packageName
+                } else {
+                    val validActive = ui.app(ui.activeMediaAppId)?.takeIf { it.kind == CarAppKind.MEDIA && it.id !in finished }
+                    if (validActive == null) {
+                        val fallback = ui.apps.firstOrNull { it.kind == CarAppKind.MEDIA && it.id !in finished }
+                        ui.activeMediaAppId = fallback?.id
+                        if (fallback != null) {
+                            if (settings.lastMediaApp != fallback.packageName) settings.lastMediaApp = fallback.packageName
+                        } else if (settings.lastMediaApp != null &&
+                            ui.apps.none { it.kind == CarAppKind.MEDIA && it.packageName == settings.lastMediaApp && it.id !in finished }
+                        ) {
+                            settings.lastMediaApp = null
+                        }
+                    }
+                }
+            }
+        }
+        media.setTargetPackage(spatialActiveMediaPackage())
     }
 
     private val settingsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -442,7 +546,10 @@ class CarRuntime(
                     NowPlaying(mediaId(it.packageName), it.title, listOf(it.artist, it.album).filter { s -> s.isNotBlank() }.joinToString(" · "),
                         it.art, it.playing, it.positionMs, it.durationMs, it.sampledAtMs)
                 }
-                if (p != null && ui.activeMediaAppId == null) ui.activeMediaAppId = mediaId(p.packageName)
+                if (p != null && ui.activeMediaAppId == null) {
+                    ui.activeMediaAppId = mediaId(p.packageName)
+                    syncSpatialActiveApps()
+                }
             }
         }
     }
@@ -492,6 +599,8 @@ class CarRuntime(
         runCatching { connections.values.toList().forEach { runCatching { it.release() } } }
         runCatching { connections.clear() }
         runCatching { finished.clear() }
+        explicitNavOverrideId = null
+        explicitMediaOverrideId = null
         runCatching { clusterConnections.values.toList().forEach { runCatching { it.release() } } }
         runCatching { clusterConnections.clear() }
         runCatching { voiceAssistant?.release() }
@@ -607,6 +716,7 @@ class CarRuntime(
         settings.homeNavApp = entry.packageName
         settings.lastNavApp = entry.packageName
         ui.activeNavAppId = entry.id
+        explicitNavOverrideId = entry.id
     }
 
     private fun applyApps(found: List<CarAppInfo>, messaging: List<PhoneApp>) {
@@ -680,14 +790,17 @@ class CarRuntime(
                     ?: nav.firstOrNull()
                 )?.id
         }
-        if (ui.activeMediaAppId == null || entries.none { it.id == ui.activeMediaAppId }) {
-            ui.activeMediaAppId = entries.firstOrNull { it.kind == CarAppKind.MEDIA && it.packageName == settings.lastMediaApp }?.id
+        if (ui.activeMediaAppId == null || ui.activeMediaAppId in finished || entries.none { it.id == ui.activeMediaAppId }) {
+            ui.activeMediaAppId = entries.firstOrNull {
+                it.kind == CarAppKind.MEDIA && it.id !in finished && it.packageName == settings.lastMediaApp
+            }?.id
         }
         val currentScreen = ui.screen
         if (ui.shellStyle == Settings.STYLE_SPATIAL && currentScreen is CarScreen.App && ui.app(currentScreen.appId) == null) {
             ui.screen = CarScreen.Dashboard
             ui.spatialFullscreenAppId = null
         }
+        syncSpatialActiveApps()
     }
 
     /** The weather (every 30 minutes) and the next calendar event (every 5), for the rail and the dashboard. */
@@ -1109,30 +1222,36 @@ class CarRuntime(
         ui.spatialFullscreenAppId = if (spatialFullscreen) app.id else null
         when (app.kind) {
             CarAppKind.MEDIA -> {
+                explicitMediaOverrideId = app.id
                 ui.activeMediaAppId = app.id
                 settings.lastMediaApp = app.packageName
                 media.carApps.value.firstOrNull { it.packageName == app.packageName }?.let { media.select(it) }
             }
             CarAppKind.NAVIGATION -> {
+                explicitNavOverrideId = app.id
                 ui.activeNavAppId = app.id
                 settings.lastNavApp = app.packageName
                 connection(app.id)?.connect()
             }
             CarAppKind.STANDALONE -> if (app.navigation) {
+                explicitNavOverrideId = app.id
                 ui.activeNavAppId = app.id
                 settings.lastNavApp = app.packageName
             }
             CarAppKind.PROJECTED -> {
+                explicitNavOverrideId = app.id
                 ui.activeNavAppId = app.id
                 settings.lastNavApp = app.packageName
             }
             CarAppKind.OFFLINE_MAP -> {
+                explicitNavOverrideId = app.id
                 ui.activeNavAppId = app.id
                 settings.lastNavApp = app.packageName
             }
             else -> connection(app.id)?.connect()
         }
         showApp(app.id, fromSpatialFullscreen = spatialFullscreen)
+        updateMediaTargetPackage()
     }
 
     val actions = object : CarActions {
@@ -1202,6 +1321,9 @@ class CarRuntime(
                 }
             }
             ui.spatialPickerSlot = null
+            explicitNavOverrideId = null
+            explicitMediaOverrideId = null
+            syncSpatialActiveApps()
         }
         override fun setSpatialSplit(ratio: Float) {
             val value = Settings.snapSpatialSplit(ratio)
@@ -1226,8 +1348,33 @@ class CarRuntime(
      * delegating to the hub; existing playback/connection is left alone.
      */
     private fun mediaTransport(action: () -> Unit) {
-        if (media.activeApp == null && ui.nowPlaying == null) selectPreferredMediaApp()
-        action()
+        when (selectSpatialActiveMedia()) {
+            true -> { action(); return }
+            false -> return
+            null -> {
+                if (media.activeApp == null && ui.nowPlaying == null) selectPreferredMediaApp()
+                action()
+            }
+        }
+    }
+
+    /**
+     * Makes the hub's transport target match the Spatial active media app. Returns true when a
+     * Spatial target was selected, false when the active Spatial app is not discovered yet
+     * (do not fall through to another app), null outside Spatial or without an active media app.
+     */
+    private fun selectSpatialActiveMedia(): Boolean? {
+        val entry = if (ui.shellStyle == Settings.STYLE_SPATIAL) {
+            ui.app(ui.activeMediaAppId)?.takeIf { it.kind == CarAppKind.MEDIA }
+        } else {
+            null
+        } ?: return null
+        val app = media.carApps.value.firstOrNull { it.packageName == entry.packageName }
+            ?: media.apps.value.firstOrNull { it.packageName == entry.packageName }
+            ?: return false
+        media.setTargetPackage(entry.packageName)
+        if (media.activeApp?.packageName != entry.packageName) media.select(app)
+        return true
     }
 
     /** Lazily selects the active/last/first media app when there is no transport target yet. */
@@ -1243,6 +1390,7 @@ class CarRuntime(
             ui.activeMediaAppId = entry.id
             settings.lastMediaApp = entry.packageName
             media.select(app)
+            updateMediaTargetPackage()
             return app
         }
         return null
@@ -1270,8 +1418,25 @@ class CarRuntime(
             manager.getActiveSessions(ComponentName(context, CarNotificationListener::class.java))
         }.getOrNull() ?: return null
         val candidates = sessions.filter { it.packageName != context.packageName }
+        val activePkg = spatialActiveMediaPackage()
+        if (activePkg != null) {
+            // Spatial: the chosen window/media app is the only transport target; never fall
+            // back to a different app's session that happens to be playing.
+            return candidates.firstOrNull { it.packageName == activePkg }
+        }
         return candidates.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
             ?: candidates.firstOrNull()
+    }
+
+    private fun spatialActiveMediaPackage(): String? =
+        if (ui.shellStyle == Settings.STYLE_SPATIAL) {
+            ui.app(ui.activeMediaAppId)?.takeIf { it.kind == CarAppKind.MEDIA && it.id !in finished }?.packageName
+        } else {
+            null
+        }
+
+    private fun updateMediaTargetPackage() {
+        media.setTargetPackage(spatialActiveMediaPackage())
     }
 
     private fun mediaIsPlaying(controller: MediaController? = null): Boolean =
@@ -1342,13 +1507,22 @@ class CarRuntime(
                     true
                 }.getOrDefault(false)
             }
+            val activePkg = spatialActiveMediaPackage()
             val controller = activeMediaController()
             if (controller != null) {
                 val controls = controller.transportControls ?: return false
+                // In Spatial the controller is the active window media app: judge playing only
+                // from its own session, not from another app that happens to be playing.
+                val spatialTarget = activePkg != null && controller.packageName == activePkg
+                val playing = if (spatialTarget) {
+                    controller.playbackState?.state == PlaybackState.STATE_PLAYING
+                } else {
+                    mediaIsPlaying(controller)
+                }
                 return runCatching {
                     when (command) {
                         MediaCommand.PLAY -> {
-                            if (!mediaIsPlaying(controller)) controls.play()
+                            if (!playing) controls.play()
                             true
                         }
                         MediaCommand.PAUSE -> {
@@ -1356,7 +1530,7 @@ class CarRuntime(
                             true
                         }
                         MediaCommand.PLAY_PAUSE -> {
-                            if (mediaIsPlaying(controller)) controls.pause() else controls.play()
+                            if (playing) controls.pause() else controls.play()
                             true
                         }
                         MediaCommand.NEXT -> {
@@ -1379,11 +1553,46 @@ class CarRuntime(
             }
             return when (command) {
                 MediaCommand.PLAY -> {
-                    if (mediaIsPlaying()) return true
-                    runCatching { mediaTransport { this@CarRuntime.media.playPause() }; true }.getOrDefault(false)
+                    if (activePkg != null) {
+                        when (selectSpatialActiveMedia()) {
+                            true -> {
+                                if (this@CarRuntime.media.isTransportPlaying()) return true
+                                runCatching { this@CarRuntime.media.playPause(); true }.getOrDefault(false)
+                            }
+                            false -> true
+                            null -> false
+                        }
+                    } else {
+                        if (mediaIsPlaying()) return true
+                        runCatching { mediaTransport { this@CarRuntime.media.playPause() }; true }.getOrDefault(false)
+                    }
                 }
-                MediaCommand.PAUSE -> runCatching { mediaTransport { this@CarRuntime.media.pause() }; true }.getOrDefault(false)
-                MediaCommand.PLAY_PAUSE -> runCatching { mediaTransport { this@CarRuntime.media.playPause() }; true }.getOrDefault(false)
+                MediaCommand.PAUSE -> {
+                    if (activePkg != null) {
+                        when (selectSpatialActiveMedia()) {
+                            true -> runCatching { this@CarRuntime.media.pause(); true }.getOrDefault(false)
+                            false -> true
+                            null -> false
+                        }
+                    } else {
+                        runCatching { mediaTransport { this@CarRuntime.media.pause() }; true }.getOrDefault(false)
+                    }
+                }
+                MediaCommand.PLAY_PAUSE -> {
+                    if (activePkg != null) {
+                        when (selectSpatialActiveMedia()) {
+                            true -> runCatching {
+                                if (this@CarRuntime.media.isTransportPlaying()) this@CarRuntime.media.pause()
+                                else this@CarRuntime.media.playPause()
+                                true
+                            }.getOrDefault(false)
+                            false -> true
+                            null -> false
+                        }
+                    } else {
+                        runCatching { mediaTransport { this@CarRuntime.media.playPause() }; true }.getOrDefault(false)
+                    }
+                }
                 MediaCommand.NEXT -> runCatching { mediaTransport { this@CarRuntime.media.next() }; true }.getOrDefault(false)
                 MediaCommand.PREVIOUS -> runCatching { mediaTransport { this@CarRuntime.media.previous() }; true }.getOrDefault(false)
                 MediaCommand.PLAY_QUERY, MediaCommand.VOLUME_UP, MediaCommand.VOLUME_DOWN -> false
@@ -1585,12 +1794,12 @@ class CarRuntime(
                         when (app.kind) {
                             CarAppKind.MEDIA -> {
                                 val m = mediaApps.firstOrNull { it.packageName == app.packageName }
-                                if (m != null) media.Screen(m, ui.drivingRestricted, mod) { ui.screen = CarScreen.Dashboard }
+                                if (m != null) media.Screen(m, ui.drivingRestricted, mod) { actions.goHome() }
                             }
-                            CarAppKind.MESSAGING -> MessagingScreen(app, ui.drivingRestricted, this, mod)
+                            CarAppKind.MESSAGING -> MessagingScreen(app, ui.drivingRestricted, this, mod, onExit = { actions.goHome() })
                             CarAppKind.PHONE -> PhoneScreen(this, mod)
                             CarAppKind.SETTINGS -> CarSettingsScreen(settings, this, mod)
-                            CarAppKind.NOTIFICATIONS -> NotificationsScreen(ui, mod)
+                            CarAppKind.NOTIFICATIONS -> NotificationsScreen(ui, mod, onBack = { actions.goHome() })
                             CarAppKind.PHONE_SCREEN, CarAppKind.STANDALONE, CarAppKind.PROJECTED,
                             CarAppKind.OFFLINE_MAP, CarAppKind.BROWSER, CarAppKind.CAR_DATA, CarAppKind.EXIT ->
                                 Box(mod)

@@ -387,9 +387,10 @@ private fun DuskHeader(state: CarUiState, actions: CarActions, palette: HybridPa
 @Composable
 internal fun DuskLauncher(state: CarUiState, actions: CarActions, palette: HybridPalette, modifier: Modifier) {
     val skin = LocalSpatialSkin.current
+    val grid: @Composable (Modifier) -> Unit = { gridModifier ->
     LazyVerticalGrid(
         columns = GridCells.Adaptive(160.dp),
-        modifier = if (skin != null) modifier.background(skin.tokens.tabScrim) else modifier,
+        modifier = gridModifier,
         contentPadding = PaddingValues(24.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
         horizontalArrangement = Arrangement.spacedBy(20.dp),
@@ -428,5 +429,19 @@ internal fun DuskLauncher(state: CarUiState, actions: CarActions, palette: Hybri
                 }
             }
         }
+    }
+    }
+    if (skin != null) {
+        SpatialScreenScaffold(
+            skin = skin,
+            modifier = modifier,
+            leading = { SpatialBarBack(skin, stringResource(R.string.common_back)) { actions.goHome() } },
+            title = stringResource(R.string.dash_menu_apps),
+            content = {
+                grid(Modifier.fillMaxSize().background(skin.tokens.tabScrim))
+            },
+        )
+    } else {
+        grid(modifier)
     }
 }

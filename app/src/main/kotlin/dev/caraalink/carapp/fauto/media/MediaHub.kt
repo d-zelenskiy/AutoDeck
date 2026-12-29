@@ -51,6 +51,16 @@ interface MediaHub {
     val activeApp: MediaApp? get() = null
 
     /**
+     * Spatial windows: restrict the transport/now-playing target to this app package only (its
+     * connection or its own session); null restores normal source picking. Other implementations
+     * without a Spatial shell can keep the default no-op.
+     */
+    fun setTargetPackage(packageName: String?) {}
+
+    /** True when the current transport target (the Spatial target when set) is playing or asked to play. */
+    fun isTransportPlaying(): Boolean = playback.value?.playing == true
+
+    /**
      * Waits until the connection to the selected app is ready, at most [timeoutMs]. Also true when the app is
      * connected but its library did not load in time; false if it couldn't connect, there is none, or it timed out.
      * The default, for hubs without a connection to wait for, is false.

@@ -106,6 +106,13 @@ internal class MediaConnection(
     private var legacyBrowser: FwBrowser? = null
     private var legacyController: FwController? = null
 
+    /**
+     * media3's legacy GetLibraryRootCallback releases the whole legacy browser if its extra
+     * MediaBrowserCompat connect fails; if seeding search does that, skip the seed on the
+     * reconnect and keep browsing/search-off instead of reconnecting forever.
+     */
+    private var legacySearchSeedDisabled = false
+
     /** Parent ids subscribed to (see [watch]); [pendingSubscriptions] are not acknowledged yet. */
     private var watched = emptySet<String>()
     private val pendingSubscriptions = HashSet<String>()
@@ -133,6 +140,7 @@ internal class MediaConnection(
     /** User asked to try again: reload the root if connected, else reconnect. */
     fun retry() {
         reconnects = 0
+        legacySearchSeedDisabled = false
         val b = browser
         if (b != null && b.isConnected) {
             connectJob?.cancel()
@@ -197,8 +205,54 @@ internal class MediaConnection(
                     .setMediaId(fw.root)
                     .setMediaMetadata(MediaMetadata.Builder().setIsBrowsable(true).setIsPlayable(false).setExtras(extras).build())
                     .build()
+                var search = extras?.getBoolean(MediaKeys.SEARCH_SUPPORTED, false) == true
+                if (search && !legacySearchSeedDisabled) {
+                    // media3's legacy MediaBrowserImplLegacy creates its MediaBrowserCompat map
+                    // entry only in getLibraryRoot(); search()/getSearchResult() look it up by
+                    // the null params and otherwise fail locally with RESULT_ERROR_SESSION_DISCONNECTED.
+                    // Seed it with our already-connected browser so real search can reach the app.
+                    val seeded = try {
+                        withTimeoutOrNull(CONNECT_TIMEOUT_MS) { b.getLibraryRoot(null).await() }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "legacy root seed for ${app.packageName} failed: $e")
+                        null
+                    }
+                    if (browser !== b) return
+                    if (seeded == null || seeded.resultCode != LibraryResult.RESULT_SUCCESS) {
+                        Log.w(TAG, "legacy root seed for ${app.packageName} code=${seeded?.resultCode ?: "timeout"}; search off")
+                        search = false
+                        // Disable seeding for this connection's future reconnects even on an
+                        // immediate result error (no repeated 10 s seed), and on timeout/failed
+                        // connection drop the browser cleanly so a late media3 GetLibraryRootCallback
+                        // can't release it behind our back leaving a stale Ready.
+                        legacySearchSeedDisabled = true
+                        // Drop the old browser cleanly (also on timeout, where the media3
+                        // GetLibraryRootCallback is still registered and could later release it
+                        // behind our back) and reconnect once without the seed.
+                        Log.w(TAG, "legacy search seed unavailable for ${app.packageName}; reconnecting without seed")
+                        browser = null
+                        dropLegacy()
+                        runCatching { b.release() }
+                        if (released) return
+                        if (reconnects >= MAX_RECONNECTS) {
+                            fail(context.getString(R.string.media_error_open, app.label))
+                            return
+                        }
+                        _status.value = Status.Connecting
+                        val wait = 1_000L shl reconnects++
+                        connectJob = scope.launch {
+                            delay(wait)
+                            doConnect()
+                        }
+                        return
+                    }
+                } else if (search) {
+                    search = false
+                }
                 reconnects = 0
-                _status.value = Status.Ready(root, hintsOf(extras), extras?.getBoolean(MediaKeys.SEARCH_SUPPORTED, false) == true)
+                _status.value = Status.Ready(root, hintsOf(extras), search)
                 return
             }
             // no framework connection: media3's root. Without params it sends no
@@ -269,6 +323,54 @@ internal class MediaConnection(
     /** The error for a list that failed without the app saying why. */
     fun loadListError() = MediaError(context.getString(R.string.media_error_load_list))
 
+    /** The generic search failure (also the search level's fallback error). */
+    fun searchError() = MediaError(context.getString(R.string.media_error_search_app, app.label))
+
+    private class RetryableSearchException(val error: MediaError) : Exception(error.message)
+
+    private fun isDisconnectedResult(result: LibraryResult<*>): Boolean {
+        val code = result.resultCode
+        val se = result.sessionError?.code
+        return code == LibraryResult.RESULT_ERROR_SESSION_DISCONNECTED ||
+            se == SessionError.ERROR_SESSION_DISCONNECTED
+    }
+
+    private fun searchErrorOf(result: LibraryResult<*>): MediaError {
+        val code = result.resultCode
+        val se = result.sessionError?.code
+        val searchSpecific = code == LibraryResult.RESULT_ERROR_SESSION_DISCONNECTED ||
+            code == LibraryResult.RESULT_ERROR_NOT_SUPPORTED ||
+            se == SessionError.ERROR_SESSION_DISCONNECTED ||
+            se == SessionError.ERROR_NOT_SUPPORTED
+        return if (searchSpecific) searchError() else errorOf(result)
+    }
+
+    /** Reconnects/reloads root (bounded) before retrying a search whose session dropped. */
+    private suspend fun awaitSearchReady(): Boolean {
+        if (browser?.isConnected != true) {
+            val dead = browser
+            if (dead != null) {
+                runCatching { dead.release() }
+                browser = null
+                dropLegacy()
+            }
+            reconnects = 0
+            connect()
+        } else {
+            retry()
+        }
+        // A root load may spawn a replacement reconnect job (e.g. legacy seed timeout/failure),
+        // so keep joining the latest connectJob until it settles or the timeout expires.
+        withTimeoutOrNull(CONNECT_TIMEOUT_MS) {
+            while (true) {
+                val job = connectJob ?: break
+                job.join()
+                if (connectJob === job) break
+            }
+        }
+        return browser?.isConnected == true && _status.value is Status.Ready
+    }
+
     /** One page of [parentId]'s children. Throws [BrowseException]. */
     suspend fun children(parentId: String, page: Int, pageSize: Int): List<MediaItem> {
         val b = connected()
@@ -287,7 +389,23 @@ internal class MediaConnection(
      * Searches: media3 delivers results in two steps, `search()` then `onSearchResultChanged`, then
      * `getSearchResult()`. Some apps never notify, so we fetch anyway after a short wait.
      */
-    suspend fun search(query: String, pageSize: Int): List<MediaItem> = coroutineScope {
+    suspend fun search(query: String, pageSize: Int): List<MediaItem> {
+        if (browser?.isConnected != true && !awaitSearchReady()) {
+            throw BrowseException(searchError())
+        }
+        return try {
+            searchOnce(query, pageSize)
+        } catch (e: RetryableSearchException) {
+            if (!awaitSearchReady()) throw BrowseException(e.error)
+            try {
+                searchOnce(query, pageSize)
+            } catch (retry: RetryableSearchException) {
+                throw BrowseException(retry.error)
+            }
+        }
+    }
+
+    private suspend fun searchOnce(query: String, pageSize: Int): List<MediaItem> = coroutineScope {
         val b = connected()
         val notified = async(start = CoroutineStart.UNDISPATCHED) {
             withTimeoutOrNull(SEARCH_NOTIFY_TIMEOUT_MS) { searchDone.first { it == query } }
@@ -297,11 +415,16 @@ internal class MediaConnection(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            throw BrowseException(MediaError(context.getString(R.string.media_error_search)))
+            notified.cancel()
+            val err = searchError()
+            if (browser?.isConnected != true) throw RetryableSearchException(err)
+            throw BrowseException(err)
         }
         if (started.resultCode != LibraryResult.RESULT_SUCCESS) {
             notified.cancel()
-            throw BrowseException(errorOf(started))
+            val err = searchErrorOf(started)
+            if (isDisconnectedResult(started)) throw RetryableSearchException(err)
+            throw BrowseException(err)
         }
         notified.await()
         val result = try {
@@ -309,9 +432,15 @@ internal class MediaConnection(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            throw BrowseException(MediaError(context.getString(R.string.media_error_search)))
+            val err = searchError()
+            if (browser?.isConnected != true) throw RetryableSearchException(err)
+            throw BrowseException(err)
         }
-        if (result.resultCode != LibraryResult.RESULT_SUCCESS) throw BrowseException(errorOf(result))
+        if (result.resultCode != LibraryResult.RESULT_SUCCESS) {
+            val err = searchErrorOf(result)
+            if (isDisconnectedResult(result)) throw RetryableSearchException(err)
+            throw BrowseException(err)
+        }
         result.value.orEmpty()
     }
 

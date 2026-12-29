@@ -140,8 +140,16 @@ internal fun spatialResolveSlot(state: CarUiState, slot: Int, excludeId: String?
  * collision can therefore never hide slot B's window.
  */
 internal fun spatialResolvedWindows(state: CarUiState): List<SpatialWindowRef> {
-    val b = spatialResolveSlot(state, 1)
-    val a = spatialResolveSlot(state, 0, excludeId = b?.id)
+    var b = spatialResolveSlot(state, 1)
+    var a = spatialResolveSlot(state, 0, excludeId = b?.id)
+    // At most one media window: two media apps would fight over the hub selection while the
+    // active media id can only point at one of them. Explicit wins over auto, otherwise the
+    // first display slot (A) wins; the other slot is simply not shown until it is replaced.
+    if (a != null && b != null && a.kind == CarAppKind.MEDIA && b.kind == CarAppKind.MEDIA) {
+        val aAuto = state.spatialSlotA == Settings.SPATIAL_SLOT_AUTO
+        val bAuto = state.spatialSlotB == Settings.SPATIAL_SLOT_AUTO
+        if (aAuto && !bAuto) a = null else b = null
+    }
     val result = ArrayList<SpatialWindowRef>(2)
     if (a != null) result.add(SpatialWindowRef(0, a))
     if (b != null) result.add(SpatialWindowRef(1, b))
@@ -262,11 +270,13 @@ internal fun SpatialDashboard(
 
                 val activePicker = pickerSlot
                 if (activePicker != null) {
-                    val otherId = windows.firstOrNull { it.slot != activePicker }?.app?.id
+                    val otherApp = windows.firstOrNull { it.slot != activePicker }?.app
+                    val otherId = otherApp?.id
                     SpatialWindowPicker(
                         state = state,
                         skin = skin,
                         excludeId = otherId,
+                        excludeMedia = otherApp?.kind == CarAppKind.MEDIA,
                         onPick = { app ->
                             actions.setSpatialSlot(activePicker, app.id)
                             state.spatialPickerSlot = null
@@ -853,6 +863,7 @@ private fun SpatialWindowPicker(
     state: CarUiState,
     skin: SpatialSkin,
     excludeId: String?,
+    excludeMedia: Boolean = false,
     onPick: (CarAppEntry) -> Unit,
     onAllApps: () -> Unit,
     onClose: (() -> Unit)?,
@@ -862,7 +873,9 @@ private fun SpatialWindowPicker(
     val labelShape = RoundedCornerShape(26.dp)
     val allLabel = stringResource(R.string.dash_all_apps)
     val closeLabel = stringResource(R.string.spatial_window_close)
-    val apps = state.apps.filter { spatialWindowSupported(it) && it.id != excludeId }
+    val apps = state.apps.filter {
+        spatialWindowSupported(it) && it.id != excludeId && !(excludeMedia && it.kind == CarAppKind.MEDIA)
+    }
     Box(
         modifier
             .spatialSheet(skin, labelShape),

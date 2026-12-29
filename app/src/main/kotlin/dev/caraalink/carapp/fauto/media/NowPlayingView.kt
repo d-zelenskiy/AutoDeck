@@ -124,6 +124,7 @@ internal fun NowPlayingView(
     state: SourceState,
     setView: (MediaView) -> Unit,
     app: MediaApp? = null,
+    headerEndInset: Dp = 0.dp,
 ) {
     val info = state.info
     if (info == null) {
@@ -175,7 +176,8 @@ internal fun NowPlayingView(
             val sideWidthOk = sideAvailW >= 640.dp && sideAvailH >= 280.dp &&
                 sideCandidateArt >= MinArt && sideInfoWidth >= 460.dp
             val sideFullInfo = boundsH >= 360.dp && sideInfoWidth >= 470.dp &&
-                sideInfoAvailH >= (356.dp + errorExtra)
+                sideInfoAvailH >= (356.dp + errorExtra) &&
+                (sideInfoWidth - 40.dp - headerEndInset) >= 380.dp
             val sideBySide = sideWidthOk && sideInfoAvailH >= (236.dp + errorExtra)
             val stackArt = minOf(boundsW - 32.dp, boundsH - 308.dp - errorExtra, 280.dp)
             val stackedLargeArt = !sideBySide && boundsH >= 520.dp && boundsW >= 300.dp && stackArt >= MinArt
@@ -186,7 +188,9 @@ internal fun NowPlayingView(
                     val compactInfo = !sideFullInfo
                     val footerVisible = sideFooterVisible
                     val infoPad = if (compactInfo) 16.dp else 20.dp
-                    val infoInnerW = (sideInfoWidth - infoPad * 2).coerceAtLeast(0.dp)
+                    // When the shared media bar is hidden in a window, reserve the floating
+                    // window-menu end inset inside the info pane so no title/action sits under it.
+                    val infoInnerW = (sideInfoWidth - infoPad * 2 - headerEndInset).coerceAtLeast(0.dp)
                     val transport = if (compactInfo) {
                         compactTransportSizes(infoInnerW)
                     } else {
@@ -205,7 +209,12 @@ internal fun NowPlayingView(
                                 skin = skin,
                                 modifier = Modifier.weight(1f).fillMaxHeight(),
                                 contentModifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(infoPad),
+                                contentPadding = PaddingValues(
+                                    start = infoPad,
+                                    top = infoPad,
+                                    end = infoPad + headerEndInset,
+                                    bottom = infoPad,
+                                ),
                                 verticalArrangement = Arrangement.Center,
                             ) {
                                 state.error?.let { ErrorCard(it, Modifier.fillMaxWidth()); Spacer(Modifier.height(if (compactInfo) 6.dp else 10.dp)) }
@@ -233,7 +242,7 @@ internal fun NowPlayingView(
                     val footerVisible = boundsH >= 680.dp
                     val footerReserve = if (footerVisible) 48.dp else 0.dp
                     val infoPaneHeight = (boundsH - 24.dp - stackArt - 16.dp - footerReserve).coerceAtLeast(0.dp)
-                    val innerW = (boundsW - 64.dp).coerceAtLeast(0.dp)
+                    val innerW = (boundsW - 64.dp - headerEndInset).coerceAtLeast(0.dp)
                     val innerH = (infoPaneHeight - 32.dp).coerceAtLeast(0.dp)
                     val fullInfo = footerVisible && innerW >= 424.dp && innerH >= (316.dp + errorExtra)
                     val transport = if (fullInfo) {
@@ -252,7 +261,12 @@ internal fun NowPlayingView(
                             skin = skin,
                             modifier = Modifier.fillMaxWidth(),
                             contentModifier = Modifier.fillMaxWidth(),
-                            contentPadding = PaddingValues(16.dp),
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                top = 16.dp,
+                                end = 16.dp + headerEndInset,
+                                bottom = 16.dp,
+                            ),
                         ) {
                             if (fullInfo) {
                                 state.error?.let { ErrorCard(it, Modifier.fillMaxWidth()); Spacer(Modifier.height(10.dp)) }
@@ -319,6 +333,7 @@ internal fun NowPlayingView(
                                 glassFill = glassFill,
                                 innerWidth = innerW,
                                 innerHeight = innerH,
+                                headerEndInset = headerEndInset,
                                 onShowOverflow = { chips, queue ->
                                     overflowQueue = queue
                                     overflowToShow = chips
@@ -366,6 +381,7 @@ private fun CompactControls(
     innerHeight: Dp,
     onShowOverflow: (List<PlayerActions.Chip>, Boolean) -> Unit,
     onOpenQueue: () -> Unit,
+    headerEndInset: Dp = 0.dp,
 ) {
     val chips = PlayerActions.chips(state.actions)
     val hasQueue = state.queue.isNotEmpty()
@@ -393,6 +409,7 @@ private fun CompactControls(
         innerWidth = innerWidth,
         innerHeight = innerHeight,
         endButton = headerButton,
+        endInset = headerEndInset,
     )
     if (info.durationMs > 0L) {
         Spacer(Modifier.height(8.dp))
@@ -421,13 +438,17 @@ private fun CompactTrackHeader(
     innerWidth: Dp,
     innerHeight: Dp,
     endButton: (@Composable () -> Unit)? = null,
+    endInset: Dp = 0.dp,
 ) {
+    // Reserve the window-menu end inset only when the shared media bar is hidden (restricted
+    // fallback player in a Spatial window): the More button sits left of the floating menu.
+    val headerAvail = (innerWidth - endInset).coerceAtLeast(0.dp)
     val miniArt = minOf(88.dp, innerWidth * 0.28f, innerHeight * 0.30f).coerceIn(56.dp, 88.dp)
     val endWidth = if (endButton != null) 48.dp else 0.dp
-    val textWithArt = innerWidth - miniArt - 8.dp - endWidth
-    val showArt = innerHeight >= 230.dp && textWithArt >= 96.dp
-    val wide = innerWidth >= 340.dp
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    val textWithArt = headerAvail - miniArt - 8.dp - endWidth
+    val showArt = innerHeight >= 230.dp && headerAvail >= 210.dp && textWithArt >= 96.dp
+    val wide = headerAvail >= 340.dp
+    Row(Modifier.fillMaxWidth().padding(end = endInset), verticalAlignment = Alignment.CenterVertically) {
         if (showArt) {
             NowPlayingArtwork(
                 info.art,

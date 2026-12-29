@@ -2,6 +2,12 @@
 
 ## Alpha (unreleased)
 
+- Car Preview now fits the entire Android Auto frame instead of cropping it to fill the phone screen, with centered black letterbox bars and system-bar/cutout-safe padding so the AA top/bottom bars stay visible.
+- Unified Spatial Glass chrome for all built-in F-Auto screens via a shared `SpatialTopBar` (consistent capsule/height, 48dp actions and window insets; window app icon vs fullscreen back; no duplicate bars); the restricted media player/error hides its top bar in Spatial windows, fills the window height, and uses a compact, scrollable error layout; notification clear-all now fits RU/EN labels.
+- Spatial windows now sync the active media/navigation apps with the rail, voice and transport controls, so the rail matches apps opened in windows; explicit selections and finished navigation apps are handled correctly, and at most one media window is kept.
+- F-Auto media search keyboard now supports RU/EN layouts with a persisted language-switch key (en/ru).
+- Fixed search in legacy `MediaBrowserService` apps (e.g. СберЗвук) returning «Звук отключён»: initialize media3's legacy search browser via `getLibraryRoot` when `SEARCH_SUPPORTED` is advertised, retry search after reconnect, and show search-specific error text.
+- AA Car Preview auto-DPI now scales by frame resolution like the real car (no phone-density override); manual DPI is clamped to 120–640, and the Settings summary shows the actual preview/car density values.
 - Spatial split windows no longer reserve a 56dp header — app content fills full window height with a floating 48dp window-menu button/popover (Full screen, Replace app, Add app, Close window) and per-app top-bar insets; Now Playing has responsive compact/side-by-side/stacked layouts so prev/play/next, title, seek bar and queue/actions stay visible in 50%/35% windows and other sizes (also applies to non-Spatial themes).
 - Spatial main screen: fixed rail alongside up to two app windows with an invisible full-height vertical split divider (drag, double-tap or D-pad; snaps 50/50, 65/35, 35/65; dragging to the edge opens that app fullscreen and Back restores the split), plus an app picker for empty/add/replace slots, SurfaceView-safe opaque windows, and persisted slot/split preferences.
 - Reconnect stability: fixed `ForegroundServiceStartNotAllowedException` crash when a USB accessory attach intent arrived while `MainActivity` was not resumed; foreground service start is now deferred until resumed, with a safe fallback on exception.

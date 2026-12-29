@@ -59,9 +59,12 @@ import dev.caraalink.carapp.fauto.ui.car.AppIcon
 import dev.caraalink.carapp.fauto.ui.car.CarAppEntry
 import dev.caraalink.carapp.fauto.ui.car.LocalSpatialSkin
 import dev.caraalink.carapp.fauto.ui.car.LocalSpatialWindowChrome
+import dev.caraalink.carapp.fauto.ui.car.SpatialBarAppIcon
+import dev.caraalink.carapp.fauto.ui.car.SpatialBarBack
 import dev.caraalink.carapp.fauto.ui.car.SpatialGlassSurface
 import dev.caraalink.carapp.fauto.ui.car.SpatialInnerShape
 import dev.caraalink.carapp.fauto.ui.car.SpatialOuterShape
+import dev.caraalink.carapp.fauto.ui.car.SpatialScreenScaffold
 import dev.caraalink.carapp.fauto.ui.car.spatialSheet
 import dev.caraalink.carapp.fauto.ui.theme.LocalCarDimens
 import dev.caraalink.carapp.templates.CarKeyboard
@@ -82,7 +85,13 @@ import kotlinx.coroutines.withContext
  * back handling and a notice.
  */
 @Composable
-internal fun MessagingScreen(app: CarAppEntry, driving: Boolean, host: MessagingHost, modifier: Modifier = Modifier) {
+internal fun MessagingScreen(
+    app: CarAppEntry,
+    driving: Boolean,
+    host: MessagingHost,
+    modifier: Modifier = Modifier,
+    onExit: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     LaunchedEffect(Unit) { CarNotificationListener.rebind(context) }
     val changes by CarNotificationListener.changes.collectAsState()
@@ -117,9 +126,10 @@ internal fun MessagingScreen(app: CarAppEntry, driving: Boolean, host: Messaging
     }
 
     val skin = LocalSpatialSkin.current
-    Column(if (skin != null) modifier else modifier.background(MaterialTheme.colorScheme.background)) {
-        TopBar(app, open?.title, onBack = if (open != null) ({ if (replying) replying = false else openKey = null }) else null)
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+    val chrome = LocalSpatialWindowChrome.current
+    val backAction: (() -> Unit)? = if (open != null) ({ if (replying) replying = false else openKey = null }) else null
+    val body: @Composable () -> Unit = {
+        Box(Modifier.fillMaxSize()) {
             when {
                 !CarNotificationListener.accessGranted(context) ->
                     Placeholder(
@@ -144,6 +154,25 @@ internal fun MessagingScreen(app: CarAppEntry, driving: Boolean, host: Messaging
             }
         }
     }
+    if (skin != null) {
+        val leading: @Composable () -> Unit = when {
+            backAction != null -> { { SpatialBarBack(skin, stringResource(R.string.common_back), backAction) } }
+            chrome.active || onExit == null -> { { SpatialBarAppIcon(app) } }
+            else -> { { SpatialBarBack(skin, stringResource(R.string.common_back)) { onExit() } } }
+        }
+        SpatialScreenScaffold(
+            skin = skin,
+            modifier = modifier,
+            leading = leading,
+            title = open?.title ?: app.label,
+            content = { body() },
+        )
+    } else {
+        Column(modifier.background(MaterialTheme.colorScheme.background)) {
+            TopBar(app, open?.title, onBack = backAction)
+            Box(Modifier.weight(1f).fillMaxWidth()) { body() }
+        }
+    }
 }
 
 /**
@@ -151,7 +180,13 @@ internal fun MessagingScreen(app: CarAppEntry, driving: Boolean, host: Messaging
  * which already exposes `screenBack` and `notice(title, text)`.
  */
 @Composable
-internal fun MessagingScreen(app: CarAppEntry, driving: Boolean, runtime: CarRuntime, modifier: Modifier = Modifier) {
+internal fun MessagingScreen(
+    app: CarAppEntry,
+    driving: Boolean,
+    runtime: CarRuntime,
+    modifier: Modifier = Modifier,
+    onExit: (() -> Unit)? = null,
+) {
     val host = remember(runtime) {
         object : MessagingHost {
             override var screenBack: (() -> Boolean)?
@@ -160,7 +195,7 @@ internal fun MessagingScreen(app: CarAppEntry, driving: Boolean, runtime: CarRun
             override fun notice(title: String, text: String) = runtime.notice(title, text)
         }
     }
-    MessagingScreen(app, driving, host, modifier)
+    MessagingScreen(app, driving, host, modifier, onExit)
 }
 
 @Composable

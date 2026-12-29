@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -85,6 +86,8 @@ import kotlin.math.roundToInt
 internal fun CarSettingsScreen(settings: Settings, runtime: CarRuntime, modifier: Modifier) {
     val chrome = LocalCarSettingsChrome.current
     val caps = LocalCarSettingsCaps.current
+    val skin = LocalSpatialSkin.current
+    val windowChrome = LocalSpatialWindowChrome.current
     val state = remember(settings) { CarSettingsState(settings) }
     var category by remember { mutableStateOf(SettingsCategory.DISPLAY) }
     BoxWithConstraints(modifier) {
@@ -95,14 +98,42 @@ internal fun CarSettingsScreen(settings: Settings, runtime: CarRuntime, modifier
             screenWidth < 960.dp -> 20.dp
             else -> 24.dp
         }
-        val bodyHeight = screenHeight - pad * 2 - 56.dp - 8.dp
+        // Spatial uses the shared 92 dp SpatialTopBar slot (no extra top padding); other shells
+        // keep the classic header reservation.
+        val bodyHeight = if (skin != null) {
+            screenHeight - 92.dp
+        } else {
+            screenHeight - pad * 2 - 56.dp - 8.dp
+        }
         val twoPane = chrome.showSidebar && screenWidth >= 720.dp && bodyHeight >= 420.dp
         Column(Modifier.fillMaxSize()) {
-            CarSettingsHeader(
-                runtime = runtime,
-                chrome = chrome,
-                modifier = Modifier.padding(start = pad, end = pad, top = pad, bottom = 8.dp),
-            )
+            if (skin != null) {
+                val settingsApp = runtime.ui.apps.firstOrNull { it.kind == CarAppKind.SETTINGS }
+                val leading: @Composable () -> Unit = if (windowChrome.active) {
+                    {
+                        if (settingsApp != null) {
+                            SpatialBarAppIcon(settingsApp)
+                        } else {
+                            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Settings, null, tint = skin.tokens.ink, modifier = Modifier.size(40.dp))
+                            }
+                        }
+                    }
+                } else {
+                    { SpatialBarBack(skin, stringResource(R.string.common_back)) { runtime.back() } }
+                }
+                SpatialTopBar(
+                    skin = skin,
+                    leading = leading,
+                    title = stringResource(R.string.setup_app_entry_settings),
+                )
+            } else {
+                CarSettingsHeader(
+                    runtime = runtime,
+                    chrome = chrome,
+                    modifier = Modifier.padding(start = pad, end = pad, top = pad, bottom = 8.dp),
+                )
+            }
             if (chrome.showSidebar) {
                 if (twoPane) {
                     Row(

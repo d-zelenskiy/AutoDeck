@@ -222,21 +222,23 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         /**
-         * Shows the actual computed density value so the owner can see what's
-         * really being sent while calibrating manually -- empirically (not
-         * the simple dp=px*density/160 model originally assumed), a HIGHER
-         * declared density makes AA's UI look SMALLER on a real car screen,
-         * confirmed from live testing. No confirmed correct target value
-         * yet, so this doesn't change the formula, just makes the current
-         * number visible instead of hidden.
+         * Shows the actual computed density values: auto density scales with the frame
+         * resolution, which can differ between the Car Preview configuration and the real
+         * car configuration (e.g. when "downscale to 720p" is on), so show both when they
+         * differ. Manual always reports the saved (clamped) manual value.
          */
         private fun updateDpiSummary() {
             val context = requireContext()
-            val config = dev.caraalink.aa.AaServiceDiscovery.configFromSettings(context)
-            findPreference<androidx.preference.SwitchPreferenceCompat>("video_dpi_auto")?.summary =
-                context.getString(dev.caraalink.R.string.dpi_auto_summary, config.density)
+            val preview = dev.caraalink.aa.AaServiceDiscovery.configFromSettings(context, preview = true)
+            val car = dev.caraalink.aa.AaServiceDiscovery.configFromSettings(context, preview = false)
+            val autoSummary = if (preview.density == car.density) {
+                context.getString(dev.caraalink.R.string.dpi_auto_summary, preview.density)
+            } else {
+                context.getString(dev.caraalink.R.string.dpi_auto_summary_split, preview.density, car.density)
+            }
+            findPreference<androidx.preference.SwitchPreferenceCompat>("video_dpi_auto")?.summary = autoSummary
             findPreference<Preference>("video_dpi_manual")?.summary =
-                context.getString(dev.caraalink.R.string.dpi_manual_summary, config.density)
+                context.getString(dev.caraalink.R.string.dpi_manual_summary, AppSettings.manualVideoDpi(context))
         }
     }
 }

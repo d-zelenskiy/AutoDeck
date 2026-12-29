@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -26,6 +27,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ClearAll
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material3.Icon
@@ -56,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.caraalink.R
 import dev.caraalink.carapp.fauto.media.Pill
+import dev.caraalink.carapp.fauto.ui.car.spatialPill
 import kotlinx.coroutines.delay
 import dev.caraalink.carapp.fauto.media.Placeholder
 import dev.caraalink.carapp.fauto.notify.CarNotificationListener
@@ -65,7 +68,7 @@ import dev.caraalink.ui.theme.spatial.liquidGlass
 /** The notification centre: the latest messages, newest first, with their actions. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun NotificationsScreen(ui: CarUiState, modifier: Modifier) {
+internal fun NotificationsScreen(ui: CarUiState, modifier: Modifier, onBack: (() -> Unit)? = null) {
     LaunchedEffect(Unit) { ui.unseen = 0 }
     val context = LocalContext.current
     val changes by CarNotificationListener.changes.collectAsState()
@@ -108,10 +111,16 @@ internal fun NotificationsScreen(ui: CarUiState, modifier: Modifier) {
             }
         }
     }
-    if (!CarNotificationListener.accessGranted(context)) {
+    val accessGranted = CarNotificationListener.accessGranted(context)
+    val clearAll: () -> Unit = {
+        focusedDismissKey = null
+        pendingFocusKey = null
+        ui.history.clear()
+    }
+    val placeholderAccess: @Composable (Modifier) -> Unit = { m ->
         Placeholder(
             stringResource(R.string.notif_no_access), loading = false, icon = Icons.Rounded.Notifications,
-            modifier = rootModifier,
+            modifier = m,
             action = {
                 Pill(
                     stringResource(R.string.permission_open_notification_access), selected = true,
@@ -119,49 +128,121 @@ internal fun NotificationsScreen(ui: CarUiState, modifier: Modifier) {
                 )
             },
         )
-        return
     }
-    if (ui.history.isEmpty()) {
-        Placeholder(stringResource(R.string.notif_empty), loading = false, icon = Icons.Rounded.Notifications,
-            modifier = rootModifier)
-        return
+    val emptyPlaceholder: @Composable (Modifier) -> Unit = { m ->
+        Placeholder(stringResource(R.string.notif_empty), loading = false, icon = Icons.Rounded.Notifications, modifier = m)
     }
-    LazyColumn(
-        rootModifier,
-        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        item {
-            Row(
-                Modifier.padding(end = if (chrome.active) chrome.topEndInset else 0.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(stringResource(R.string.notif_title), style = MaterialTheme.typography.headlineSmall,
-                    color = if (skin != null) palette.text else Color.Unspecified, modifier = Modifier.weight(1f))
-                Pill(stringResource(R.string.notif_clear_all), selected = false, onClick = {
-                    focusedDismissKey = null
-                    pendingFocusKey = null
-                    ui.history.clear()
-                })
+    val notificationList: @Composable (Modifier) -> Unit = { m ->
+        LazyColumn(
+            m,
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = if (skin != null) 8.dp else 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (skin == null) {
+                item {
+                    Row(
+                        Modifier.padding(end = if (chrome.active) chrome.topEndInset else 0.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(stringResource(R.string.notif_title), style = MaterialTheme.typography.headlineSmall,
+                            color = Color.Unspecified, modifier = Modifier.weight(1f))
+                        Pill(stringResource(R.string.notif_clear_all), selected = false, onClick = clearAll)
+                    }
+                }
+            }
+            items(ui.history, key = { it.key }) { n ->
+                val dismissFocus = remember(n.key) { FocusRequester() }
+                NotificationCard(
+                    n, driving, palette,
+                    dismissFocus = dismissFocus,
+                    requestDismissFocus = pendingFocusKey == n.key,
+                    onDismissFocusRequested = { if (pendingFocusKey == n.key) pendingFocusKey = null },
+                    onDismissFocusChanged = { focused ->
+                        if (focused) {
+                            if (CarFocusVisibility.keyInput) focusedDismissKey = n.key
+                        } else if (focusedDismissKey == n.key) {
+                            focusedDismissKey = null
+                        }
+                    },
+                    onDismiss = { dismiss(n) },
+                )
             }
         }
-        items(ui.history, key = { it.key }) { n ->
-            val dismissFocus = remember(n.key) { FocusRequester() }
-            NotificationCard(
-                n, driving, palette,
-                dismissFocus = dismissFocus,
-                requestDismissFocus = pendingFocusKey == n.key,
-                onDismissFocusRequested = { if (pendingFocusKey == n.key) pendingFocusKey = null },
-                onDismissFocusChanged = { focused ->
-                    if (focused) {
-                        if (CarFocusVisibility.keyInput) focusedDismissKey = n.key
-                    } else if (focusedDismissKey == n.key) {
-                        focusedDismissKey = null
-                    }
-                },
-                onDismiss = { dismiss(n) },
-            )
+    }
+    if (skin == null) {
+        if (!accessGranted) {
+            placeholderAccess(rootModifier)
+            return
         }
+        if (ui.history.isEmpty()) {
+            emptyPlaceholder(rootModifier)
+            return
+        }
+        notificationList(rootModifier)
+        return
+    }
+    val spatialSkin = skin
+    val notifApp = ui.apps.firstOrNull { it.kind == CarAppKind.NOTIFICATIONS }
+    val leading: @Composable () -> Unit = when {
+        chrome.active || onBack == null -> {
+            {
+                if (notifApp != null) {
+                    SpatialBarAppIcon(notifApp)
+                } else {
+                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Notifications, null, tint = spatialSkin.tokens.ink, modifier = Modifier.size(40.dp))
+                    }
+                }
+            }
+        }
+        else -> { { SpatialBarBack(spatialSkin, stringResource(R.string.common_back)) { onBack() } } }
+    }
+    BoxWithConstraints(modifier) {
+        val wide = maxWidth >= 436.dp
+        val hasItems = accessGranted && ui.history.isNotEmpty()
+        SpatialScreenScaffold(
+            skin = spatialSkin,
+            modifier = Modifier.fillMaxSize(),
+            leading = leading,
+            title = stringResource(R.string.notif_title),
+            primary = if (!wide && hasItems) {
+                SpatialBarAction(
+                    icon = Icons.Rounded.ClearAll,
+                    label = stringResource(R.string.notif_clear_all),
+                    onClick = clearAll,
+                )
+            } else {
+                null
+            },
+            accentChip = if (wide && hasItems) {
+                {
+                    Box(
+                        Modifier.height(56.dp).spatialPill(spatialSkin, selected = false, onClick = clearAll)
+                            .padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            stringResource(R.string.notif_clear_all),
+                            color = spatialSkin.tokens.ink,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            } else {
+                null
+            },
+            accentChipWidth = 160.dp,
+            content = {
+                when {
+                    !accessGranted -> placeholderAccess(Modifier.fillMaxSize())
+                    ui.history.isEmpty() -> emptyPlaceholder(Modifier.fillMaxSize())
+                    else -> notificationList(Modifier.fillMaxSize())
+                }
+            },
+        )
     }
 }
 

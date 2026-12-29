@@ -74,6 +74,27 @@ private class Callee(val name: String, val number: String, val detail: String, v
 
 private enum class PhoneTab(val labelRes: Int) { RECENTS(R.string.phone_tab_recents), CONTACTS(R.string.phone_tab_contacts), KEYPAD(R.string.phone_tab_keypad) }
 
+/** Shared Spatial bar leading: window root shows the phone app icon, fullscreen/nested shows back. */
+@Composable
+private fun PhoneBarLeading(
+    skin: SpatialSkin,
+    app: CarAppEntry?,
+    window: Boolean,
+    onBack: () -> Unit,
+) {
+    if (window) {
+        if (app != null) {
+            SpatialBarAppIcon(app)
+        } else {
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Call, null, tint = skin.tokens.ink, modifier = Modifier.size(44.dp))
+            }
+        }
+    } else {
+        SpatialBarBack(skin, stringResource(R.string.common_back), onBack)
+    }
+}
+
 private val PERMISSIONS = listOf(Manifest.permission.CALL_PHONE, Manifest.permission.ANSWER_PHONE_CALLS,
     Manifest.permission.READ_CALL_LOG, Manifest.permission.READ_CONTACTS, Manifest.permission.READ_PHONE_STATE)
 
@@ -102,23 +123,44 @@ internal fun PhoneScreen(runtime: CarRuntime, modifier: Modifier, duskLayout: Bo
         }
     }
     val skin = LocalSpatialSkin.current
+    val chrome = LocalSpatialWindowChrome.current
+    val phoneApp = runtime.ui.apps.firstOrNull { it.kind == CarAppKind.PHONE }
+    val phoneTitle = phoneApp?.label ?: stringResource(R.string.setup_app_entry_phone)
     if (!phonePermissions) {
-        FautoPlaceholder(
-            stringResource(R.string.phone_permissions_placeholder), loading = false,
-            icon = Icons.Rounded.Call,
-            modifier = if (skin != null) modifier else modifier.background(MaterialTheme.colorScheme.background),
-            action = {
-                CarPill(stringResource(R.string.permission_allow_on_phone), selected = true, onClick = {
-                    runCatching {
-                        context.startActivity(
-                            Intent(context, MainActivity::class.java)
-                                .putExtra(MainActivity.EXTRA_REQUEST_PERMISSIONS, true)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    }
-                })
-            },
-        )
+        val allowAction: @Composable () -> Unit = {
+            CarPill(stringResource(R.string.permission_allow_on_phone), selected = true, onClick = {
+                runCatching {
+                    context.startActivity(
+                        Intent(context, MainActivity::class.java)
+                            .putExtra(MainActivity.EXTRA_REQUEST_PERMISSIONS, true)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }
+            })
+        }
+        if (skin != null) {
+            SpatialScreenScaffold(
+                skin = skin,
+                modifier = modifier,
+                leading = { PhoneBarLeading(skin, phoneApp, chrome.active) { runtime.back() } },
+                title = phoneTitle,
+                content = {
+                    FautoPlaceholder(
+                        stringResource(R.string.phone_permissions_placeholder), loading = false,
+                        icon = Icons.Rounded.Call,
+                        modifier = Modifier.fillMaxSize(),
+                        action = allowAction,
+                    )
+                },
+            )
+        } else {
+            FautoPlaceholder(
+                stringResource(R.string.phone_permissions_placeholder), loading = false,
+                icon = Icons.Rounded.Call,
+                modifier = modifier.background(MaterialTheme.colorScheme.background),
+                action = allowAction,
+            )
+        }
         return
     }
     var tab by remember { mutableStateOf(PhoneTab.RECENTS) }
@@ -140,34 +182,100 @@ internal fun PhoneScreen(runtime: CarRuntime, modifier: Modifier, duskLayout: Bo
     val rootModifier = if (skin != null) modifier else modifier.background(MaterialTheme.colorScheme.background)
     if (duskLayout) {
         var showKeypad by remember { mutableStateOf(false) }
-        Column(rootModifier.padding(horizontal = 24.dp, vertical = 16.dp)) {
-            if (inCall && Calls.canEnd) InCallCard { Calls.end(context) }
-            if (showKeypad && !driving) {
-                Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.phone_tab_keypad), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                    CarPill(stringResource(R.string.phone_tab_recents), selected = false, onClick = { showKeypad = false })
-                }
-                Box(Modifier.weight(1f).fillMaxWidth()) { Keypad { number -> call(Callee("", number, "")) } }
-            } else {
-                val contacts by produceState<List<Callee>?>(null, reload) { value = withContext(Dispatchers.IO) { contacts(context) } }
-                val recents by produceState<List<Callee>?>(null, reload) { value = withContext(Dispatchers.IO) { recents(context) } }
-                DuskFavoritesRow(contacts, call)
-                Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.phone_tab_recents), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                    if (!driving) {
-                        Box(Modifier.size(LocalCarDimens.current.touchTarget).clip(CircleShape).clickable { showKeypad = true }, contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.Dialpad, stringResource(R.string.phone_tab_keypad), tint = MaterialTheme.colorScheme.primary)
+        val duskBody: @Composable () -> Unit = {
+            Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp)) {
+                if (inCall && Calls.canEnd) InCallCard { Calls.end(context) }
+                if (showKeypad && !driving) {
+                    Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.phone_tab_keypad), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        CarPill(stringResource(R.string.phone_tab_recents), selected = false, onClick = { showKeypad = false })
+                    }
+                    Box(Modifier.weight(1f).fillMaxWidth()) { Keypad { number -> call(Callee("", number, "")) } }
+                } else {
+                    val contacts by produceState<List<Callee>?>(null, reload) { value = withContext(Dispatchers.IO) { contacts(context) } }
+                    val recents by produceState<List<Callee>?>(null, reload) { value = withContext(Dispatchers.IO) { recents(context) } }
+                    DuskFavoritesRow(contacts, call)
+                    Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.phone_tab_recents), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        if (!driving) {
+                            Box(Modifier.size(LocalCarDimens.current.touchTarget).clip(CircleShape).clickable { showKeypad = true }, contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Dialpad, stringResource(R.string.phone_tab_keypad), tint = MaterialTheme.colorScheme.primary)
+                            }
                         }
                     }
+                    Box(Modifier.weight(1f).fillMaxWidth()) { CalleeGrid(recents, stringResource(R.string.phone_no_recent_calls), call) }
                 }
-                Box(Modifier.weight(1f).fillMaxWidth()) { CalleeGrid(recents, stringResource(R.string.phone_no_recent_calls), call) }
             }
+        }
+        if (skin != null) {
+            SpatialScreenScaffold(
+                skin = skin,
+                modifier = modifier,
+                leading = {
+                    PhoneBarLeading(skin, phoneApp, chrome.active) {
+                        if (showKeypad) showKeypad = false else runtime.back()
+                    }
+                },
+                title = if (showKeypad) stringResource(R.string.phone_tab_keypad) else phoneTitle,
+                content = { duskBody() },
+            )
+        } else {
+            Box(rootModifier) { duskBody() }
         }
         return
     }
 
     val activeTab = if (driving && tab == PhoneTab.KEYPAD) PhoneTab.RECENTS else tab
-    val chrome = LocalSpatialWindowChrome.current
+    if (skin != null) {
+        val keypad = activeTab == PhoneTab.KEYPAD
+        val leading: @Composable () -> Unit = if (keypad) {
+            { SpatialBarBack(skin, stringResource(R.string.common_back)) { tab = PhoneTab.RECENTS } }
+        } else {
+            { PhoneBarLeading(skin, phoneApp, chrome.active) { runtime.back() } }
+        }
+        val barTabs: (@Composable RowScope.() -> Unit)? = if (!keypad) {
+            {
+                PhoneTab.entries.forEach { t ->
+                    if (t != PhoneTab.KEYPAD || !driving) {
+                        SpatialBarTab(
+                            skin = skin,
+                            label = stringResource(t.labelRes),
+                            selected = activeTab == t,
+                            onClick = { tab = t },
+                        )
+                    }
+                }
+            }
+        } else {
+            null
+        }
+        SpatialScreenScaffold(
+            skin = skin,
+            modifier = rootModifier,
+            leading = leading,
+            title = if (keypad) stringResource(R.string.phone_tab_keypad) else null,
+            tabs = barTabs,
+            content = {
+                Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                    if (inCall && Calls.canEnd) InCallCard { Calls.end(context) }
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        when (activeTab) {
+                            PhoneTab.RECENTS -> {
+                                val recents by produceState<List<Callee>?>(null, reload) { value = withContext(Dispatchers.IO) { recents(context) } }
+                                CalleeList(recents, stringResource(R.string.phone_no_recent_calls), call)
+                            }
+                            PhoneTab.CONTACTS -> {
+                                val contacts by produceState<List<Callee>?>(null, reload) { value = withContext(Dispatchers.IO) { contacts(context) } }
+                                CalleeList(contacts, stringResource(R.string.phone_no_contacts), call)
+                            }
+                            PhoneTab.KEYPAD -> Keypad { number -> call(Callee("", number, "")) }
+                        }
+                    }
+                }
+            },
+        )
+        return
+    }
     val tabsScroll = if (chrome.active) Modifier.horizontalScroll(rememberScrollState()) else Modifier
     val tabsEnd = if (chrome.active) chrome.topEndInset else 0.dp
     Column(rootModifier.padding(horizontal = 24.dp)) {
