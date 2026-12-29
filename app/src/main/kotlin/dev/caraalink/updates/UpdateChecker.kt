@@ -179,6 +179,15 @@ object UpdateChecker {
         return Release(tag, version, notes, apkUrl, pageUrl)
     }
 
+    private fun pickLatest(releases: List<Release>): Release? =
+        releases.reduceOrNull { best, r -> if (isNewer(r.version, best.version)) r else best }
+
+    private fun sameCore(a: String, b: String): Boolean {
+        val pa = versionParts(a) ?: return false
+        val pb = versionParts(b) ?: return false
+        return compareParts(pa.first, pb.first) == 0
+    }
+
     /**
      * Latest release from GitHub's public Atom feed. Stable builds only see stable releases;
      * alpha builds also see alpha pre-releases so testers keep getting updates.
@@ -187,7 +196,7 @@ object UpdateChecker {
         val eligible = parseFeedReleases(xml).filter {
             STABLE_TAG_REGEX.matches(it.tag) || (includePrereleases && isPrereleaseTag(it.tag))
         }
-        return eligible.reduceOrNull { best, r -> if (isNewer(r.version, best.version)) r else best }
+        return pickLatest(eligible)
     }
 
     /** True for pre-release versions/tags such as `0.2.0-alpha.9` or `v0.2.0-beta.2-dirty`. */
@@ -197,7 +206,10 @@ object UpdateChecker {
     fun isPrereleaseBuild(version: String = BuildConfig.VERSION_NAME): Boolean =
         isPrereleaseTag(version.trim())
 
-    suspend fun check(current: String = BuildConfig.VERSION_NAME): Result = withContext(Dispatchers.IO) {
+    suspend fun check(
+        current: String = BuildConfig.VERSION_NAME,
+        debugBuild: Boolean = BuildConfig.DEBUG,
+    ): Result = withContext(Dispatchers.IO) {
         try {
             val connection = (URL(FEED_URL).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -217,15 +229,7 @@ object UpdateChecker {
                     return@withContext Result.Failed(reason, "HTTP $code")
                 }
                 val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                val release = parseFeed(body, includePrereleases = isPrereleaseBuild(current))
-                if (release == null) {
-                    return@withContext if (parseFeedReleases(body).isEmpty()) {
-                        Result.Failed(Failure.NO_RELEASE)
-                    } else {
-                        Result.UpToDate(null)
-                    }
-                }
-                if (isNewer(release.version, current)) Result.Available(release) else Result.UpToDate(release)
+                return@withContext evaluateFeed(body, current, debugBuild)
             } finally {
                 connection.disconnect()
             }
@@ -234,6 +238,37 @@ object UpdateChecker {
         } catch (e: Exception) {
             Result.Failed(Failure.NETWORK, e.javaClass.simpleName)
         }
+    }
+
+    /**
+     * Picks the best eligible release from [body] and compares it with [current].
+     * Debug builds made locally have no pre-release suffix in versionName (e.g. `0.2.0`), so they
+     * would otherwise look like stable builds and never see alpha updates. For those builds we
+     * include pre-releases and compare as `0.2.0-alpha.0`, while never offering the stable release
+     * with the same core version (a released `0.2.0` is the same version as the local build and
+     * would otherwise shadow the newer `0.2.0-alpha.N` tags).
+     */
+    internal fun evaluateFeed(body: String, current: String, debugBuild: Boolean): Result {
+        val includePrereleases = if (debugBuild) true else isPrereleaseBuild(current)
+        val localDebug = debugBuild && !current.contains('-')
+        val effectiveCurrent = if (localDebug) "$current-alpha.0" else current
+        val releases = parseFeedReleases(body)
+        val eligible = releases.filter {
+            STABLE_TAG_REGEX.matches(it.tag) || (includePrereleases && isPrereleaseTag(it.tag))
+        }.let { list ->
+            if (!localDebug) list else list.filterNot { r ->
+                !isPrereleaseTag(r.tag) && sameCore(r.version, current)
+            }
+        }
+        val release = pickLatest(eligible)
+        if (release == null) {
+            return if (releases.isEmpty()) {
+                Result.Failed(Failure.NO_RELEASE)
+            } else {
+                Result.UpToDate(null)
+            }
+        }
+        return if (isNewer(release.version, effectiveCurrent)) Result.Available(release) else Result.UpToDate(release)
     }
 
     /** Downloads [url] to [dest] (replacing it), following GitHub's asset redirects. */

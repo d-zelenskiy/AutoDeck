@@ -307,6 +307,7 @@
     <string name="update_downloading">Downloading the update…</string>
     <string name="update_ready">Downloaded. Tap Install to continue.</string>
     <string name="update_download_failed">Download failed: %1$s</string>
+    <string name="update_file_corrupt">The downloaded file is damaged or not signed like this app. Download it again.</string>
     <string name="update_install">Install</string>
     <string name="update_install_permission">Allow installing apps from AutoDeck, then tap Install again.</string>
     <string name="update_open_release">Open on GitHub</string>

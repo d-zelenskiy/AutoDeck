@@ -2,6 +2,8 @@ package dev.caraalink.ui
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
@@ -40,10 +42,12 @@ import androidx.core.content.FileProvider
 import dev.caraalink.BuildConfig
 import dev.caraalink.R
 import dev.caraalink.updates.UpdateChecker
+import dev.caraalink.updates.isZipIntact
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.security.MessageDigest
 import dev.caraalink.ui.theme.Dash
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.res.painterResource
@@ -127,15 +131,20 @@ internal fun UpdateAvailableDialog(release: UpdateChecker.Release, onDismiss: ()
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     var downloading by remember { mutableStateOf(false) }
+    var validating by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var corrupt by remember { mutableStateOf(false) }
     var downloaded by remember { mutableStateOf<File?>(null) }
 
-    fun startInstall(file: File) {
-        installApk(context, file)
+    fun failCorrupt(file: File?) {
+        runCatching { file?.delete() }
+        downloaded = null
+        corrupt = true
+        error = null
     }
 
     AlertDialog(
-        onDismissRequest = { if (!downloading) onDismiss() },
+        onDismissRequest = { if (!downloading && !validating) onDismiss() },
         title = { Text(stringResource(R.string.update_available_title, release.version)) },
         text = {
             Column {
@@ -149,6 +158,8 @@ internal fun UpdateAvailableDialog(release: UpdateChecker.Release, onDismiss: ()
                 }
                 if (downloading) {
                     Text(stringResource(R.string.update_downloading), color = MaterialTheme.colorScheme.primary)
+                } else if (corrupt) {
+                    Text(stringResource(R.string.update_file_corrupt), color = MaterialTheme.colorScheme.error)
                 } else if (error != null) {
                     Text(stringResource(R.string.update_download_failed, error!!), color = MaterialTheme.colorScheme.error)
                 } else if (downloaded != null) {
@@ -163,25 +174,55 @@ internal fun UpdateAvailableDialog(release: UpdateChecker.Release, onDismiss: ()
                     onDismiss()
                 }) { Text(stringResource(R.string.update_open_release), fontWeight = FontWeight.Bold) }
                 downloaded != null -> TextButton(
-                    enabled = !downloading,
-                    onClick = { startInstall(downloaded!!) },
+                    enabled = !downloading && !validating,
+                    onClick = {
+                        val file = downloaded ?: return@TextButton
+                        validating = true
+                        scope.launch {
+                            try {
+                                val valid = withContext(Dispatchers.IO) {
+                                    runCatching { isValidUpdateApk(context, file) }.getOrDefault(false)
+                                }
+                                if (valid) {
+                                    installApk(context, file)
+                                } else {
+                                    failCorrupt(file)
+                                }
+                            } finally {
+                                validating = false
+                            }
+                        }
+                    },
                 ) { Text(stringResource(R.string.update_install), fontWeight = FontWeight.Bold) }
                 else -> TextButton(
-                    enabled = !downloading,
+                    enabled = !downloading && !validating,
                     onClick = {
                         downloading = true
                         error = null
+                        corrupt = false
                         scope.launch {
                             try {
                                 val file = withContext(Dispatchers.IO) {
-                                    UpdateChecker.download(
+                                    val downloadedFile = UpdateChecker.download(
                                         release.apkUrl,
                                         File(context.cacheDir, "updates/AutoDeck-update.apk"),
                                     )
+                                    if (!runCatching { isValidUpdateApk(context, downloadedFile) }.getOrDefault(false)) {
+                                        runCatching { downloadedFile.delete() }
+                                        null
+                                    } else {
+                                        downloadedFile
+                                    }
+                                }
+                                if (file == null) {
+                                    downloading = false
+                                    downloaded = null
+                                    corrupt = true
+                                    return@launch
                                 }
                                 downloaded = file
                                 downloading = false
-                                startInstall(file)
+                                installApk(context, file)
                             } catch (e: UpdateChecker.HttpStatusException) {
                                 downloading = false
                                 error = when (e.code) {
@@ -199,10 +240,35 @@ internal fun UpdateAvailableDialog(release: UpdateChecker.Release, onDismiss: ()
             }
         },
         dismissButton = {
-            TextButton(enabled = !downloading, onClick = onDismiss) { Text(stringResource(R.string.close)) }
+            TextButton(enabled = !downloading && !validating, onClick = onDismiss) { Text(stringResource(R.string.close)) }
         },
     )
 }
+
+/**
+ * Rejects damaged APKs and APKs that are not this app signed with the installed app's key.
+ * The package installer only reports a generic failure for those, and a corrupted download
+ * would otherwise keep being retried from the same cached file.
+ */
+@Suppress("DEPRECATION")
+internal fun isValidUpdateApk(context: Context, file: File): Boolean {
+    if (!isZipIntact(file)) return false
+    val pm = context.packageManager
+    val archive = pm.getPackageArchiveInfo(file.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES) ?: return false
+    if (archive.packageName != context.packageName) return false
+    val archiveInfo = archive.signingInfo ?: return false
+    val installedInfo = try {
+        pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo
+    } catch (e: PackageManager.NameNotFoundException) {
+        return false
+    } ?: return false
+    val archiveSigners = archiveInfo.apkContentsSigners.orEmpty().map { it.fingerprint() }.toSet()
+    val installedSigners = installedInfo.apkContentsSigners.orEmpty().map { it.fingerprint() }.toSet()
+    return archiveSigners.isNotEmpty() && archiveSigners == installedSigners
+}
+
+private fun Signature.fingerprint(): String =
+    MessageDigest.getInstance("SHA-256").digest(toByteArray()).joinToString("") { "%02x".format(it) }
 
 private fun installApk(context: Context, file: File) {
     if (!context.packageManager.canRequestPackageInstalls()) {

@@ -304,6 +304,7 @@
     <string name="update_downloading">Скачиваем обновление…</string>
     <string name="update_ready">Скачано. Нажмите «Установить», чтобы продолжить.</string>
     <string name="update_download_failed">Ошибка скачивания: %1$s</string>
+    <string name="update_file_corrupt">Скачанный файл повреждён или подписан не так, как это приложение. Скачайте его ещё раз.</string>
     <string name="update_install">Установить</string>
     <string name="update_install_permission">Разрешите установку приложений из AutoDeck и нажмите «Установить» ещё раз.</string>
     <string name="update_open_release">Открыть на GitHub</string>

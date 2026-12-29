@@ -108,6 +108,104 @@ class UpdateCheckerTest {
         assertTrue(UpdateChecker.RELEASES_URL.endsWith("/releases"))
     }
 
+    @Test fun debugLocalBuildSeesAlphaUpdates() {
+        val xml = """
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry>
+                <link rel="alternate" href="https://github.com/d-zelenskiy/AutoDeck/releases/tag/v0.2.0-alpha.20"/>
+              </entry>
+              <entry>
+                <link rel="alternate" href="https://github.com/d-zelenskiy/AutoDeck/releases/tag/v0.2.0-alpha.21"/>
+              </entry>
+            </feed>
+        """.trimIndent()
+        // Local debug builds have no -alpha suffix (versionName 0.2.0), but should see alpha releases.
+        val result = UpdateChecker.evaluateFeed(xml, current = "0.2.0", debugBuild = true)
+        assertTrue(result is UpdateChecker.Result.Available)
+        assertEquals("v0.2.0-alpha.21", (result as UpdateChecker.Result.Available).release.tag)
+
+        // A debug build that already has a pre-release suffix compares as before.
+        val upToDate = UpdateChecker.evaluateFeed(xml, current = "0.2.0-alpha.21", debugBuild = true)
+        assertTrue(upToDate is UpdateChecker.Result.UpToDate)
+        val older = UpdateChecker.evaluateFeed(xml, current = "0.2.0-alpha.20", debugBuild = true)
+        assertTrue(older is UpdateChecker.Result.Available)
+        assertEquals("v0.2.0-alpha.21", (older as UpdateChecker.Result.Available).release.tag)
+    }
+
+    @Test fun stableBuildsStillIgnoreAlphaReleases() {
+        val xml = """
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry>
+                <link rel="alternate" href="https://github.com/d-zelenskiy/AutoDeck/releases/tag/v0.2.0-alpha.21"/>
+              </entry>
+              <entry>
+                <link rel="alternate" href="https://github.com/d-zelenskiy/AutoDeck/releases/tag/v0.1.4"/>
+              </entry>
+            </feed>
+        """.trimIndent()
+        val stable = UpdateChecker.evaluateFeed(xml, current = "0.2.0", debugBuild = false)
+        assertTrue(stable is UpdateChecker.Result.UpToDate)
+        assertEquals("v0.1.4", (stable as UpdateChecker.Result.UpToDate).release?.tag)
+
+        val olderCore = UpdateChecker.evaluateFeed(xml, current = "0.1.0", debugBuild = false)
+        assertTrue(olderCore is UpdateChecker.Result.Available)
+        assertEquals("v0.1.4", (olderCore as UpdateChecker.Result.Available).release.tag)
+    }
+
+    @Test fun stableBuildIsNotOfferedOnlyAlphaReleases() {
+        val xml = """
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry>
+                <link rel="alternate" href="https://github.com/d-zelenskiy/AutoDeck/releases/tag/v0.2.0-alpha.21"/>
+              </entry>
+            </feed>
+        """.trimIndent()
+        val stable = UpdateChecker.evaluateFeed(xml, current = "0.1.0", debugBuild = false)
+        assertTrue(stable is UpdateChecker.Result.UpToDate)
+        assertNull((stable as UpdateChecker.Result.UpToDate).release)
+        val debug = UpdateChecker.evaluateFeed(xml, current = "0.1.0", debugBuild = true)
+        assertTrue(debug is UpdateChecker.Result.Available)
+        assertEquals("v0.2.0-alpha.21", (debug as UpdateChecker.Result.Available).release.tag)
+    }
+
+    @Test fun debugLocalBuildIsNotOfferedSameCoreStableRelease() {
+        val xml = """
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry>
+                <link rel="alternate" href="https://github.com/d-zelenskiy/AutoDeck/releases/tag/v0.2.0"/>
+              </entry>
+              <entry>
+                <link rel="alternate" href="https://github.com/d-zelenskiy/AutoDeck/releases/tag/v0.2.0-alpha.21"/>
+              </entry>
+            </feed>
+        """.trimIndent()
+        // When both exist, the alpha must win over the same-core stable release.
+        val both = UpdateChecker.evaluateFeed(xml, current = "0.2.0", debugBuild = true)
+        assertTrue(both is UpdateChecker.Result.Available)
+        assertEquals("v0.2.0-alpha.21", (both as UpdateChecker.Result.Available).release.tag)
+
+        val onlyStable = """
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry>
+                <link rel="alternate" href="https://github.com/d-zelenskiy/AutoDeck/releases/tag/v0.2.0"/>
+              </entry>
+            </feed>
+        """.trimIndent()
+        val stable = UpdateChecker.evaluateFeed(onlyStable, current = "0.2.0", debugBuild = true)
+        assertTrue(stable !is UpdateChecker.Result.Available)
+
+        val onlyAlpha = """
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry>
+                <link rel="alternate" href="https://github.com/d-zelenskiy/AutoDeck/releases/tag/v0.2.0-alpha.21"/>
+              </entry>
+            </feed>
+        """.trimIndent()
+        val alpha = UpdateChecker.evaluateFeed(onlyAlpha, current = "0.2.0", debugBuild = true)
+        assertTrue(alpha is UpdateChecker.Result.Available)
+        assertEquals("v0.2.0-alpha.21", (alpha as UpdateChecker.Result.Available).release.tag)
+    }
+
     @Test fun picksHighestStableVersionFromFeed() {
         val xml = """
             <feed xmlns="http://www.w3.org/2005/Atom">

@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import dev.caraalink.aa.AaSessionProbe
 import dev.caraalink.aa.AaTlsReceiver
@@ -55,6 +56,8 @@ class MainActivity : ComponentActivity() {
     private val pendingUpdate = mutableStateOf<UpdateChecker.Release?>(null)
     private val permissionRequestNonce = mutableIntStateOf(0)
     private var skipNextUpdateCheckForAttach = false
+    /** USB accessory from an attach intent waiting for the activity to be RESUMED. */
+    private var pendingAttachAccessory: UsbAccessory? = null
 
     override fun attachBaseContext(newBase: android.content.Context) {
         super.attachBaseContext(dev.caraalink.settings.AppLocale.wrap(newBase))
@@ -218,11 +221,35 @@ class MainActivity : ComponentActivity() {
         if (intent?.action != UsbManager.ACTION_USB_ACCESSORY_ATTACHED) return
         @Suppress("DEPRECATION")
         val accessory = intent.getParcelableExtra<UsbAccessory>(UsbManager.EXTRA_ACCESSORY) ?: return
-        Log.i(TAG, "maybeAutoStartOnAttach: launched via attach intent, starting car session")
+        Log.i(TAG, "maybeAutoStartOnAttach: attach intent received, pending start when resumed")
+        pendingAttachAccessory = accessory
+        startPendingAttachIfResumed()
+    }
+
+    /**
+     * Starts the car session for a pending USB attach intent only while RESUMED: Android 12+
+     * forbids startForegroundService() from the background (e.g. onNewIntent while paused).
+     */
+    private fun startPendingAttachIfResumed() {
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        val accessory = pendingAttachAccessory ?: return
+        pendingAttachAccessory = null
+        Log.i(TAG, "startPendingAttachIfResumed: starting car session")
         val serviceIntent = Intent(this, UsbLinkForegroundService::class.java)
             .setAction(UsbLinkForegroundService.ACTION_START_SESSION)
             .putExtra(UsbManager.EXTRA_ACCESSORY, accessory)
-        startForegroundService(serviceIntent)
+        try {
+            startForegroundService(serviceIntent)
+        } catch (e: IllegalStateException) {
+            // Includes ForegroundServiceStartNotAllowedException without referencing it (API 31+ class).
+            pendingAttachAccessory = accessory
+            Log.w(TAG, "startPendingAttachIfResumed: startForegroundService not allowed yet, deferring", e)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        startPendingAttachIfResumed()
     }
 
     // When the app is already running, picking it in the USB chooser delivers
