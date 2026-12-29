@@ -84,11 +84,14 @@ object AppPermissions {
         return startFirst(context, intents) || openAppDetails(context)
     }
 
-    fun openAppDetails(context: Context): Boolean =
+    fun openAppDetails(context: Context): Boolean = openAppDetails(context, context.packageName)
+
+    /** Opens the system app-details screen for [packageName] (on the phone display). */
+    fun openAppDetails(context: Context, packageName: String): Boolean =
         startFirst(
             context,
             listOf(
-                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")),
             ),
         )
 

@@ -17,6 +17,7 @@ import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.telephony.PhoneNumberUtils
 import android.telephony.TelephonyManager
 import android.util.Log
@@ -147,10 +148,12 @@ class CarRuntime(
     private val visibleCount = HashMap<CarAppConnection, Int>()
     private var seededHistory = false
     private var seedingHistory = false
+    /** True once the app scan has been applied; async media discovery may still follow. */
+    private var appsLoaded = false
 
     /** Hooks the projection session sets: navigation status to the cluster, microphone, etc. */
     var onTrip: ((CarAppConnection, Trip?) -> Unit)? = null
-    var microphone: ((sink: (ByteArray, Int, Int) -> Unit, onStopped: () -> Unit) -> MicHandle?)? = null
+    @Volatile var microphone: ((sink: (ByteArray, Int, Int) -> Unit, onStopped: () -> Unit) -> MicHandle?)? = null
     var onAssistant: (() -> Unit)? = null
     /** Guidance from a navigation app on the phone (Google Maps, Waze…) changed, or ended (null). */
     var onPhoneGuidance: ((PhoneGuidance?) -> Unit)? = null
@@ -182,6 +185,9 @@ class CarRuntime(
 
     @Volatile override var carLocation: Location? = null
     @Volatile override var carHeading: Float? = null
+    @Volatile override var carSpeedMps: Float? = null
+    @Volatile override var carAccelerometer: List<Float>? = null
+    @Volatile override var carGyroscope: List<Float>? = null
 
     override fun contentLimit(type: Int): Int = when (type) {
         // Android Auto's usual limits: generous when parked, shorter lists while driving.
@@ -308,10 +314,53 @@ class CarRuntime(
             Log.w(TAG, "${app.info.packageName}: microphone refused, not on screen")
             return null
         }
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            Log.w(TAG, "${app.info.packageName}: microphone refused, host RECORD_AUDIO not granted")
+            permissionMissing(app, Manifest.permission.RECORD_AUDIO, host = true)
+            return null
+        }
         // The rail's mic and the assistant bar show when an app listens.
         val handle = microphone?.invoke(sink) { main.post { ui.listening = false }; onStopped() } ?: return null
         main.post { ui.listening = true }
         return MicHandle { handle.close(); main.post { ui.listening = false } }
+    }
+
+    /**
+     * A hosted app asked for microphone/location it lacks (or AutoDeck itself lacks it): show a
+     * car-screen notice with an action to open the relevant app's settings on the phone instead
+     * of failing silently. Throttled per app+permission so repeated subscription retries don't spam.
+     */
+    override fun permissionMissing(app: CarAppConnection, permission: String, host: Boolean) {
+        main.post {
+            val pkg = if (host) context.packageName else app.info.packageName
+            val key = "$pkg:$permission"
+            val now = SystemClock.elapsedRealtime()
+            val last = permissionNoticeAt[key]
+            if (last != null && now - last < PERMISSION_NOTICE_THROTTLE_MS) return@post
+            permissionNoticeAt[key] = now
+            val mic = permission == Manifest.permission.RECORD_AUDIO
+            val titleRes = when {
+                mic && host -> R.string.carapp_permission_host_mic_title
+                mic -> R.string.carapp_permission_mic_title
+                host -> R.string.carapp_permission_host_location_title
+                else -> R.string.carapp_permission_location_title
+            }
+            val title = if (host) context.getString(titleRes) else context.getString(titleRes, app.info.label)
+            val what = context.getString(if (mic) R.string.carapp_permission_mic else R.string.carapp_permission_location)
+            val body = if (host) context.getString(R.string.carapp_permission_host_body, what)
+            else context.getString(R.string.carapp_permission_app_body, app.info.label, what)
+            notice(
+                title = title,
+                text = body,
+                icon = app.info.icon.takeIf { !host },
+                durationMs = 8_000,
+                actions = listOf(
+                    context.getString(R.string.carapp_permission_open_settings) to {
+                        dev.caraalink.ui.AppPermissions.openAppDetails(context, pkg)
+                    },
+                ),
+            )
+        }
     }
 
     // ------------------------------------------------------------------ car screen settings
@@ -330,6 +379,10 @@ class CarRuntime(
         carDriving = driving
         applyScreenSettings()
     }
+
+    private val permissionNoticeAt = HashMap<String, Long>()
+    private var attachResumed = false
+    private var resumeJob: Job? = null
 
     /** The car's day/night signal changed. */
     fun carNightMode(night: Boolean) {
@@ -440,7 +493,7 @@ class CarRuntime(
                         ui.activeNavAppId = fallback?.id
                         if (fallback != null) {
                             if (settings.lastNavApp != fallback.packageName) settings.lastNavApp = fallback.packageName
-                        } else if (settings.lastNavApp != null &&
+                        } else if (appsLoaded && settings.lastNavApp != null &&
                             ui.apps.none { it.packageName == settings.lastNavApp && it.id !in finished }
                         ) {
                             settings.lastNavApp = null
@@ -466,7 +519,7 @@ class CarRuntime(
                         ui.activeMediaAppId = fallback?.id
                         if (fallback != null) {
                             if (settings.lastMediaApp != fallback.packageName) settings.lastMediaApp = fallback.packageName
-                        } else if (settings.lastMediaApp != null &&
+                        } else if (appsLoaded && media.carApps.value.isNotEmpty() && settings.lastMediaApp != null &&
                             ui.apps.none { it.kind == CarAppKind.MEDIA && it.packageName == settings.lastMediaApp && it.id !in finished }
                         ) {
                             settings.lastMediaApp = null
@@ -605,6 +658,12 @@ class CarRuntime(
         runCatching { clusterConnections.clear() }
         runCatching { voiceAssistant?.release() }
         voiceAssistant = null
+        resumeJob?.cancel()
+        resumeJob = null
+        permissionNoticeAt.clear()
+        carSpeedMps = null
+        carAccelerometer = null
+        carGyroscope = null
         runCatching { ui.assistantVoice = false }
         // Ending the car screen must silence media too, not just drop the controllers.
         runCatching { if (ownsMedia) media.release() else media.pauseAll() }
@@ -800,6 +859,7 @@ class CarRuntime(
             ui.screen = CarScreen.Dashboard
             ui.spatialFullscreenAppId = null
         }
+        appsLoaded = true
         syncSpatialActiveApps()
     }
 
@@ -1094,12 +1154,49 @@ class CarRuntime(
         }
     }
 
-    /** Starts the last media app playing again (the "resume music" setting). */
+    /**
+     * The real car presentation attached. Resumes the last media app when the setting is on
+     * (once per runtime attach).
+     */
+    fun onCarAttached() {
+        if (attachResumed) return
+        attachResumed = true
+        if (settings.resumeMedia) resumeMedia()
+    }
+
+    /**
+     * Starts the last media app playing again (the "resume music" setting). Leaves whatever is
+     * currently playing alone; never picks an app the user did not last use in the car.
+     */
     fun resumeMedia() {
-        scope.launch {
+        if (!settings.resumeMedia) return
+        resumeJob?.cancel()
+        resumeJob = scope.launch {
             // The app list and the media apps come in asynchronously: give them a moment.
-            kotlinx.coroutines.delay(1_500)
-            val app = media.carApps.value.firstOrNull { it.packageName == settings.lastMediaApp } ?: return@launch
+            delay(1_500)
+            // Spatial window sync or the user may have changed the setting/selection while we waited,
+            // so read and validate lastMediaApp only after the delay, polling until media discovery
+            // has listed it (or the window expires).
+            val deadline = SystemClock.elapsedRealtime() + 5_000L
+            var target: MediaApp? = null
+            while (true) {
+                if (!settings.resumeMedia) return@launch
+                // Something is already playing (possibly another app): don't switch it.
+                if (media.playback.value?.playing == true) return@launch
+                val pkg = settings.lastMediaApp ?: return@launch
+                val activePkg = media.activeApp?.packageName
+                // The user already selected a different media app: respect the current selection.
+                if (activePkg != null && activePkg != pkg) return@launch
+                val found = media.carApps.value.firstOrNull { it.packageName == pkg }
+                if (found != null) {
+                    target = found
+                    break
+                }
+                if (SystemClock.elapsedRealtime() >= deadline) return@launch
+                delay(250)
+            }
+            val app = target ?: return@launch
+            if (settings.lastMediaApp != app.packageName) return@launch
             media.select(app)
             // A play before the app is connected is dropped (playPause then only connects).
             val waitMs = 10_000L
@@ -1108,7 +1205,7 @@ class CarRuntime(
                 Log.w(TAG, line)
                 return@launch
             }
-            if (media.playback.value?.playing != true) media.playPause()
+            if (!media.isTransportPlaying()) media.playPause()
         }
     }
 
@@ -1858,6 +1955,7 @@ class CarRuntime(
         private const val NAV_PLACE_SETTLE_MS = 250L
         private const val NAV_ROUTE_SETTLE_MS = 1_000L
         private const val NAV_POST_CLICK_WATCH_MS = 4_000L
+        private const val PERMISSION_NOTICE_THROTTLE_MS = 20_000L
         private const val NAV_DEBUG_FILE = "nav_debug.txt"
         private const val MAX_RECENT_APPS = 6
         fun carId(app: CarAppInfo) = "car:${app.service.flattenToShortString()}"

@@ -573,12 +573,13 @@ class CarAppConnection(
         override fun getInterfaceVersion(): Int = ICarHardwareHost.VERSION
 
         override fun getCarHardwareResult(resultType: Int, params: Bundleable?, callback: ICarHardwareResult) {
+            notifyHardwarePermissionIfNeeded(resultType)
             deliverHardware(resultType, callback)
         }
 
         override fun subscribeCarHardwareResult(resultType: Int, params: Bundleable?, callback: ICarHardwareResult) {
             // Refuse an unpermitted location subscription up front instead of failing on every GPS fix.
-            if (resultType == CarHardwareResults.CAR_LOCATION && !hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            if (notifyHardwarePermissionIfNeeded(resultType)) {
                 deliverHardware(resultType, callback)
                 return
             }
@@ -598,19 +599,39 @@ class CarAppConnection(
         }
     }
 
-    /** Pushes fresh car GPS/compass values to subscribed apps (called by the runtime on sensor updates). */
-    fun carSensorsChanged() {
-        val subs = synchronized(hardwareSubscriptions) { hardwareSubscriptions.toMap() }
-        for ((type, cb) in subs) if (type == CarHardwareResults.COMPASS || type == CarHardwareResults.CAR_LOCATION) deliverHardware(type, cb)
+    /**
+     * Checks the permissions a hardware result needs. Returns true when the request must be
+     * refused (app lacks location permission); notifies the host when AutoDeck itself lacks it.
+     */
+    private fun notifyHardwarePermissionIfNeeded(type: Int): Boolean {
+        if (type !in CarHardwareResults.LOCATION_DATA_TYPES) return false
+        if (!hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            log("hardware result $type refused: ACCESS_FINE_LOCATION not granted")
+            env.permissionMissing(this, Manifest.permission.ACCESS_FINE_LOCATION, host = false)
+            return true
+        }
+        val hostLocation = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!hostLocation) env.permissionMissing(this, Manifest.permission.ACCESS_FINE_LOCATION, host = true)
+        return false
     }
 
-    private fun deliverHardware(type: Int, cb: ICarHardwareResult) {
-        // The car's position is location data: like Android Auto, only hand it to an app that holds the permission itself.
-        val result = if (type == CarHardwareResults.CAR_LOCATION && !hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) {
-            log("car location refused: ACCESS_FINE_LOCATION not granted")
+    /** Pushes fresh car GPS/compass/sensor values to subscribed apps (called by the runtime on sensor updates). */
+    fun carSensorsChanged() {
+        val subs = synchronized(hardwareSubscriptions) { hardwareSubscriptions.toMap() }
+        for ((type, cb) in subs) {
+            if (type in CarHardwareResults.PUSH_TYPES) deliverHardware(type, cb, onlyIfAvailable = true)
+        }
+    }
+
+    private fun deliverHardware(type: Int, cb: ICarHardwareResult, onlyIfAvailable: Boolean = false) {
+        // The car's position/speed is location data: like Android Auto, only hand it to an app that holds the permission itself.
+        val result = if (type in CarHardwareResults.LOCATION_DATA_TYPES && !hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            if (!onlyIfAvailable) log("hardware result $type refused: ACCESS_FINE_LOCATION not granted")
             null
-        } else runCatching { CarHardwareResults.build(type, env.carLocation, env.carHeading) }
+        } else runCatching { CarHardwareResults.build(type, context, env) }
             .onFailure { Log.w(TAG, "hardware result $type: $it") }.getOrNull()
+        if (onlyIfAvailable && result == null) return
         runCatching {
             if (result != null) cb.onCarHardwareResult(type, true, Bundleable.create(result), LoggingDone.asBinder())
             else cb.onCarHardwareResult(type, false, null, LoggingDone.asBinder())
@@ -627,6 +648,7 @@ class CarAppConnection(
         // The car's microphone is the cabin audio: only an app that holds RECORD_AUDIO itself may open it (null = refused, as when no mic is available).
         if (!hasPermission(Manifest.permission.RECORD_AUDIO)) {
             log("microphone refused: RECORD_AUDIO not granted")
+            env.permissionMissing(this, Manifest.permission.RECORD_AUDIO, host = false)
             return null
         }
         val request = runCatching { requestBundle.get() as OpenMicrophoneRequest }.getOrNull()

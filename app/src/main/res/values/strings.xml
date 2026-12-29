@@ -420,6 +420,15 @@
     <string name="carapp_error_refused">%1$s refused the connection</string>
     <string name="carapp_error_start">Could not start %1$s</string>
     <string name="carapp_error_stopped">%1$s stopped</string>
+    <string name="carapp_permission_mic_title">%1$s needs microphone access</string>
+    <string name="carapp_permission_location_title">%1$s needs location access</string>
+    <string name="carapp_permission_host_mic_title">Microphone access needed</string>
+    <string name="carapp_permission_host_location_title">Location access needed</string>
+    <string name="carapp_permission_mic">microphone</string>
+    <string name="carapp_permission_location">location</string>
+    <string name="carapp_permission_app_body">Open %1$s in the phone\'s settings and allow %2$s.</string>
+    <string name="carapp_permission_host_body">Open AutoDeck in the phone\'s settings and allow %1$s.</string>
+    <string name="carapp_permission_open_settings">Open on phone</string>
     <string name="common_clear">Clear</string>
     <string name="common_no_items">No items</string>
     <string name="common_nothing_to_show">Nothing to show</string>

@@ -417,6 +417,15 @@
     <string name="carapp_error_refused">%1$s отклонил подключение</string>
     <string name="carapp_error_start">Не удалось запустить %1$s</string>
     <string name="carapp_error_stopped">%1$s остановлен</string>
+    <string name="carapp_permission_mic_title">%1$s нужен доступ к микрофону</string>
+    <string name="carapp_permission_location_title">%1$s нужен доступ к геолокации</string>
+    <string name="carapp_permission_host_mic_title">Нужен доступ к микрофону</string>
+    <string name="carapp_permission_host_location_title">Нужен доступ к геолокации</string>
+    <string name="carapp_permission_mic">микрофон</string>
+    <string name="carapp_permission_location">геолокацию</string>
+    <string name="carapp_permission_app_body">Откройте %1$s в настройках телефона и разрешите %2$s.</string>
+    <string name="carapp_permission_host_body">Откройте AutoDeck в настройках телефона и разрешите %1$s.</string>
+    <string name="carapp_permission_open_settings">Открыть на телефоне</string>
     <string name="common_clear">Очистить</string>
     <string name="common_no_items">Нет элементов</string>
     <string name="common_nothing_to_show">Нечего показать</string>

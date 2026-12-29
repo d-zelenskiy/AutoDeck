@@ -2,6 +2,10 @@
 
 ## Alpha (unreleased)
 
+- Standalone Car Apps host environment on the real car: hosted apps now get the phone microphone (16 kHz mono PCM), live GPS location/heading/speed, compass, accelerometer and gyroscope results, device model and phone battery energy level, live system night-mode updates, and a GPS-speed-derived driving state with hysteresis (the standalone link has no head-unit driving bus, so driving stays false without a speed fix and is never faked); all listeners and captures are released when the presentation stops.
+- Hosted apps that ask for microphone or location without the phone permission now show a car-screen notice with an action that opens the app's settings on the phone instead of failing silently (also covers AutoDeck's own missing microphone/location permission).
+- The "resume music" setting now starts the last media app once when the real car standalone Car Apps presentation attaches (leaving already-playing audio alone), and detaching the presentation pauses active media via `PlaybackStopper` as the Android Auto session does.
+
 - Car Preview now fits the entire Android Auto frame instead of cropping it to fill the phone screen, with centered black letterbox bars and system-bar/cutout-safe padding so the AA top/bottom bars stay visible.
 - Unified Spatial Glass chrome for all built-in F-Auto screens via a shared `SpatialTopBar` (consistent capsule/height, 48dp actions and window insets; window app icon vs fullscreen back; no duplicate bars); the restricted media player/error hides its top bar in Spatial windows, fills the window height, and uses a compact, scrollable error layout; notification clear-all now fits RU/EN labels.
 - Spatial windows now sync the active media/navigation apps with the rail, voice and transport controls, so the rail matches apps opened in windows; explicit selections and finished navigation apps are handled correctly, and at most one media window is kept.

@@ -53,7 +53,12 @@ internal class CaptureGate {
  * otherwise. `DEVICE_ONLY` explicitly turns Bluetooth SCO off first so a
  * paired BT device can't be picked even if connected.
  */
-class AaMicCapture(private val context: Context, private val onChunk: (ByteArray) -> Unit) {
+class AaMicCapture(
+    private val context: Context,
+    private val onChunk: (ByteArray) -> Unit,
+    /** Called (from the capture thread) if capture stops by itself after starting, e.g. a read error. */
+    private val onStopped: (() -> Unit)? = null,
+) {
 
     companion object {
         private const val TAG = "AaMicCapture"
@@ -67,11 +72,12 @@ class AaMicCapture(private val context: Context, private val onChunk: (ByteArray
     private var thread: Thread? = null
     private var record: AudioRecord? = null
 
+    /** @return true when the capture thread was started; false on init failure or when already started/stopped. */
     @SuppressLint("MissingPermission") // caller is responsible for RECORD_AUDIO having been granted
-    fun start() {
+    fun start(): Boolean {
         synchronized(lock) {
             // stop() may have already run while this start was being scheduled.
-            if (!gate.tryStart()) return
+            if (!gate.tryStart()) return false
             var rec: AudioRecord? = null
             try {
                 val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -83,7 +89,7 @@ class AaMicCapture(private val context: Context, private val onChunk: (ByteArray
                 if (minBuf <= 0) {
                     Log.w(TAG, "getMinBufferSize failed: $minBuf")
                     gate.startFailed()
-                    return
+                    return false
                 }
                 val r = AudioRecord(
                     MediaRecorder.AudioSource.VOICE_RECOGNITION,
@@ -98,25 +104,55 @@ class AaMicCapture(private val context: Context, private val onChunk: (ByteArray
                     runCatching { r.release() }
                     rec = null
                     gate.startFailed()
-                    return
+                    return false
                 }
                 r.startRecording()
                 record = r
                 val t = Thread({
                     val buf = ByteArray(CHUNK_BYTES)
+                    var failed = false
                     while (gate.canContinue()) {
                         val n = try {
                             r.read(buf, 0, buf.size)
                         } catch (e: Throwable) {
                             // stop() may release the record while this thread is entering read().
                             Log.d(TAG, "mic read stopped: ${e.javaClass.simpleName}")
+                            failed = true
+                            break
+                        }
+                        if (n < 0) {
+                            failed = true
                             break
                         }
                         if (n > 0) runCatching { onChunk(if (n == buf.size) buf.copyOf() else buf.copyOf(n)) }
                     }
+                    if (failed) {
+                        // Self-stop (read error): claim the record and reset the gate without calling
+                        // stop() from this thread, then release the AudioRecord here. If stop()/close()
+                        // already claimed the record under the lock, it owns the teardown and we stay quiet.
+                        var recToRelease: AudioRecord? = null
+                        var notify = false
+                        synchronized(lock) {
+                            if (record === r) {
+                                record = null
+                                if (thread === Thread.currentThread()) thread = null
+                                notify = gate.canContinue()
+                                gate.cancel()
+                                recToRelease = r
+                            }
+                        }
+                        recToRelease?.let { rec ->
+                            runCatching { rec.stop() }
+                            runCatching { rec.release() }
+                        }
+                        // A stopped capture (stop() cancelled the gate) must not report an error; a read
+                        // failure while still running means the mic went away.
+                        if (notify) runCatching { onStopped?.invoke() }
+                    }
                 }, "AaMicCapture").apply { isDaemon = true }
                 t.start()
                 thread = t
+                return true
             } catch (t: Throwable) {
                 // AudioRecord/AudioManager failures must not escape to the protocol/executor thread
                 // or leave a half-started record behind.
@@ -129,6 +165,7 @@ class AaMicCapture(private val context: Context, private val onChunk: (ByteArray
                     runCatching { r.stop() }
                     runCatching { r.release() }
                 }
+                return false
             }
         }
     }

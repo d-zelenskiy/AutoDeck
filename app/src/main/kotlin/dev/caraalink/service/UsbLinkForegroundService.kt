@@ -101,6 +101,9 @@ class UsbLinkForegroundService : Service() {
     private var reconnectUntil = 0L
 
     private var stateListenerRegistered = false
+    private var foregroundStarted = false
+    private var foregroundLocationType = false
+    @Volatile private var lastCarAppsState = false
 
     private fun attachStateListener() {
         if (stateListenerRegistered) return
@@ -124,6 +127,11 @@ class UsbLinkForegroundService : Service() {
         if (snapshot.phase == ConnectionPhase.STREAMING) {
             handler.post { transportReconnectAttempts = 0 }
             AppSettings.setCarConnectedOnce(this)
+        }
+        // Standalone Car Apps needs the location foreground type while its host reads GPS.
+        if (snapshot.carApps != lastCarAppsState) {
+            lastCarAppsState = snapshot.carApps
+            handler.post { updateForegroundLocationType() }
         }
     }
 
@@ -422,6 +430,9 @@ class UsbLinkForegroundService : Service() {
         transportReconnectRunnable = null
         pendingAccessory = null
         stopping = true
+        foregroundStarted = false
+        foregroundLocationType = false
+        lastCarAppsState = false
         closeWireless(disconnect = true)
         detachStateListener()
         if (session != null) recordQdCloseIfNeeded()
@@ -467,24 +478,63 @@ class UsbLinkForegroundService : Service() {
 
     /**
      * Android 14 refuses a microphone-typed start from the background (transport reconnects run there),
-     * so fall back to connectedDevice alone rather than failing the session.
+     * so fall back to connectedDevice alone rather than failing the session. The location type is
+     * added only when the Car Apps host is active (or Wi-Fi Direct scanning needs it on Android <= 12)
+     * and a location permission is granted; otherwise a background location-type start would throw.
      */
     private fun startForegroundWithMic(wireless: Boolean = false) {
         val notification = buildNotification(ConnectionStateHolder.snapshot)
         val micGranted = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        // Wi-Fi Direct scans count as location access up to Android 12, so a reconnect mid-drive needs this type.
-        val location = if (wireless && needsLocationForWifiDirect() && hasFineLocation()) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
         // The microphone type only exists from Android 11; on 10 it's an undeclared type and throws.
-        if (micGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val micType = if (micGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
+        val location = if (wantsLocationForegroundType(wireless)) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
+        val mirror = mirrorType()
+        val base = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        // Try the richest type set first, dropping microphone/location when the system refuses it
+        // (missing permission, background while-in-use restriction). Mirror stays in every attempt so
+        // the screen-sharing flow still sees a refusal and can deny mirroring.
+        val attempts = listOf(
+            base or micType or location or mirror,
+            base or micType or mirror,
+            base or location or mirror,
+            base or mirror,
+        ).distinct()
+        var lastError: RuntimeException? = null
+        for (types in attempts) {
             try {
-                startForeground(NOTIFICATION_ID, notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or location or mirrorType())
+                startForeground(NOTIFICATION_ID, notification, types)
+                foregroundStarted = true
+                foregroundLocationType = (types and ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) != 0
                 return
-            } catch (e: SecurityException) {
-                Log.w(TAG, "startForeground with microphone refused -- retrying connectedDevice only", e)
+            } catch (e: RuntimeException) {
+                lastError = e
+                Log.w(TAG, "startForeground types=0x${types.toString(16)} refused -- trying simpler types", e)
             }
         }
-        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or location or mirrorType())
+        throw lastError ?: RuntimeException("startForeground failed")
+    }
+
+    private fun hasAnyLocationPermission(): Boolean =
+        checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    private fun wantsLocationForegroundType(wireless: Boolean): Boolean {
+        // Wi-Fi Direct scans count as location access up to Android 12, so a reconnect mid-drive needs this type.
+        val wifiScan = wireless && needsLocationForWifiDirect() && hasFineLocation()
+        // The standalone Car Apps host reads GPS for hosted apps while the phone screen may be off.
+        val carAppsHost = ConnectionStateHolder.snapshot.carApps && hasAnyLocationPermission()
+        return wifiScan || carAppsHost
+    }
+
+    /** Adds/removes the location foreground type when Car Apps starts or stops on the car. */
+    private fun updateForegroundLocationType() {
+        if (!stateListenerRegistered || !foregroundStarted || stopping) return
+        val snapshot = ConnectionStateHolder.snapshot
+        val wireless = snapshot.link == CarLink.WIRELESS
+        val want = wantsLocationForegroundType(wireless)
+        if (want == foregroundLocationType) return
+        runCatching { startForegroundWithMic(wireless = wireless) }
+            .onFailure { Log.w(TAG, "foreground location type update failed", it) }
     }
 
     /** True from the moment sharing is allowed until the session ends; every later startForeground keeps the type. */
@@ -882,6 +932,9 @@ class UsbLinkForegroundService : Service() {
         releaseWakeLock()
         // Stop tracking state before leaving the foreground so a late update can't redraw the notification.
         detachStateListener()
+        foregroundStarted = false
+        foregroundLocationType = false
+        lastCarAppsState = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }

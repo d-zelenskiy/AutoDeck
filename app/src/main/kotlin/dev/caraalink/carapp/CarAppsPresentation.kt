@@ -29,6 +29,7 @@ import dev.caraalink.carapp.fauto.Settings
 import dev.caraalink.carapp.fauto.host.CarRuntime
 import dev.caraalink.carapp.fauto.media.MediaHub
 import dev.caraalink.carapp.fauto.ui.car.CarScreen
+import dev.caraalink.media.PlaybackStopper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -57,6 +58,7 @@ class CarAppsPresentation(
     override val onBackPressedDispatcher: OnBackPressedDispatcher get() = backDispatcher
 
     private var runtime: CarRuntime? = null
+    private var hostEnv: CarAppsHostEnvironment? = null
     private var scope: CoroutineScope? = null
     private var composeView: ComposeView? = null
 
@@ -83,7 +85,10 @@ class CarAppsPresentation(
         rt.updateDisplayConfig(initial.widthDp, initial.heightDp, initial.densityDpi)
         rt.carNightMode((cfg.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES)
         rt.start()
+        // Real-car host environment: microphone, GPS location/heading/speed, sensors, night mode.
+        hostEnv = CarAppsHostEnvironment(context, rt)
         runtime = rt
+        rt.onCarAttached()
         val view = ComposeView(context).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
             setViewTreeLifecycleOwner(this@CarAppsPresentation)
@@ -132,6 +137,7 @@ class CarAppsPresentation(
 
     override fun onStart() {
         super.onStart()
+        hostEnv?.start()
         if (lifecycleRegistry.currentState == Lifecycle.State.CREATED) {
             lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
         }
@@ -141,6 +147,7 @@ class CarAppsPresentation(
     }
 
     override fun onStop() {
+        hostEnv?.stop()
         if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
             lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
         }
@@ -153,8 +160,13 @@ class CarAppsPresentation(
     override fun dismiss() {
         runCatching { composeView?.disposeComposition() }
         composeView = null
+        runCatching { hostEnv?.stop() }
+        hostEnv = null
         runCatching { runtime?.stop() }
         runtime = null
+        // Detaching the car presentation silences whatever was still playing (all media sessions,
+        // like the AA session's disconnect hook).
+        runCatching { PlaybackStopper.pauseActiveMedia(context.applicationContext) }
         scope?.cancel()
         scope = null
         runCatching { lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY) }

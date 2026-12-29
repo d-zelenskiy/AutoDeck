@@ -45,6 +45,21 @@ interface HostEnvironment {
 
     /** Latest heading from the car's compass (degrees), if any. Any thread. */
     val carHeading: Float?
+
+    /** Latest GPS speed in metres per second, if the location has one. Any thread. */
+    val carSpeedMps: Float? get() = carLocation?.takeIf { it.hasSpeed() }?.speed
+
+    /** Latest accelerometer forces (x, y, z in m/s²), if available. Any thread. */
+    val carAccelerometer: List<Float>? get() = null
+
+    /** Latest gyroscope rotation rates (x, y, z in rad/s), if available. Any thread. */
+    val carGyroscope: List<Float>? get() = null
+
+    /**
+     * [app] asked for a runtime permission it does not hold (microphone or location). [host] is
+     * true when AutoDeck itself lacks it, false when the hosted app lacks it. Any thread.
+     */
+    fun permissionMissing(app: CarAppConnection, permission: String, host: Boolean) {}
 }
 
 fun interface MicHandle {

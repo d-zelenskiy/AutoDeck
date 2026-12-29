@@ -799,7 +799,7 @@ class AaSessionProbe(
                         channel.sendChannelSpecific(message.channelId, AaFraming.MSG_MEDIA_MICROPHONE_REQUEST, response)
                         if (open && !halted) {
                             micCapture?.stop()
-                            val capture = AaMicCapture(context) { pcm ->
+                            val capture = AaMicCapture(context, onChunk = { pcm ->
                                 val payload = ByteArray(8 + pcm.size)
                                 var ts = System.nanoTime() / 1000
                                 for (i in 7 downTo 0) { payload[i] = (ts and 0xFF).toByte(); ts = ts shr 8 }
@@ -807,7 +807,7 @@ class AaSessionProbe(
                                 runCatching {
                                     channel.sendChannelSpecific(message.channelId, AaFraming.MSG_MEDIA_DATA, payload)
                                 }
-                            }
+                            })
                             val accepted = synchronized(playbackLock) {
                                 if (halted) false else { micCapture = capture; true }
                             }
