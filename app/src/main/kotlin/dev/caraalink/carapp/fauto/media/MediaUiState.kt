@@ -66,6 +66,14 @@ internal class NodeLoader(
         }
     }
 
+    /** Cancels an in-flight load and ignores its result (e.g. a search level was replaced). */
+    fun cancel() {
+        generation++
+        job?.cancel()
+        job = null
+        loading = false
+    }
+
     /** Starts over, showing the spinner (the error card's retry). */
     fun retry() {
         items = emptyList()
@@ -212,7 +220,9 @@ internal class MediaUi(val connection: MediaConnection, private val scope: Corou
     fun search(q: String) {
         val text = q.trim()
         if (text.isEmpty()) return
-        // One search level at a time, else Back re-shows a stale result and each search leaks a level.
+        // One search level at a time, else Back re-shows a stale result and each search leaks a
+        // level; cancel the replaced search's in-flight load so it cannot race the new search.
+        stack.filter { it.id.startsWith("search:") }.forEach { it.loader.cancel() }
         stack.removeAll { it.id.startsWith("search:") }
         stack += Level("search:$text", "“$text”", NodeLoader(scope, connection::searchError) { page, size ->
             if (page == 0) connection.search(text, size) else emptyList()
@@ -226,7 +236,10 @@ internal class MediaUi(val connection: MediaConnection, private val scope: Corou
         when (view) {
             MediaView.QUEUE -> view = MediaView.NOW_PLAYING
             MediaView.NOW_PLAYING, MediaView.SEARCH -> view = MediaView.BROWSE
-            MediaView.BROWSE -> if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex)
+            MediaView.BROWSE -> if (stack.isNotEmpty()) {
+                val removed = stack.removeAt(stack.lastIndex)
+                if (!removed.isNode) removed.loader.cancel()
+            }
         }
     }
 

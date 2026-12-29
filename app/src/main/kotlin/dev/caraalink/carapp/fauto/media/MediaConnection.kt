@@ -1,5 +1,6 @@
 package dev.caraalink.carapp.fauto.media
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.media.AudioManager
@@ -27,7 +28,9 @@ import androidx.media3.session.MediaLibraryService.LibraryParams
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionError
 import androidx.media3.session.SessionToken
+import androidx.media3.session.legacy.MediaBrowserCompat as LegacyBrowser
 import com.google.common.util.concurrent.MoreExecutors
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -45,10 +48,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import dev.caraalink.R
 
 /**
@@ -57,11 +64,14 @@ import dev.caraalink.R
  *
  * Legacy apps also get a framework [FwBrowser] next to it, for what media3 cannot do the way
  * Android Auto does: ask for the root with Android Auto's hints, and play with playFromMediaId.
+ * Legacy search uses a direct support [LegacyBrowser] connection (like Android Auto), not media3's
+ * fragile two-phase legacy search bridge.
  *
  * It reconnects when the app's process dies, exposes the library root and paged browse/search,
  * and is a [PlaybackSource] for the now-playing view.
  */
 @OptIn(UnstableApi::class)
+@SuppressLint("RestrictedApi") // media3 bundles the repackaged @RestrictTo(LIBRARY) MediaBrowserCompat for legacy apps
 internal class MediaConnection(
     private val context: Context,
     parent: CoroutineScope,
@@ -107,11 +117,16 @@ internal class MediaConnection(
     private var legacyController: FwController? = null
 
     /**
-     * media3's legacy GetLibraryRootCallback releases the whole legacy browser if its extra
-     * MediaBrowserCompat connect fails; if seeding search does that, skip the seed on the
-     * reconnect and keep browsing/search-off instead of reconnecting forever.
+     * Direct support-browser connection for Android Auto-style legacy search (lazy).
+     * Uses media3's bundled repackaged support MediaBrowserCompat (`@RestrictTo(LIBRARY)`,
+     * suppressed at class level) because it is already bundled and matches LegacyConversions.
      */
-    private var legacySearchSeedDisabled = false
+    private var searchBrowser: LegacyBrowser? = null
+    private var legacyConnectCont: CancellableContinuation<Boolean>? = null
+    private var legacyConnectBrowser: LegacyBrowser? = null
+    private var legacyReplyCont: CancellableContinuation<LegacySearchReply>? = null
+    private var legacyReplyBrowser: LegacyBrowser? = null
+    private val legacySearchMutex = Mutex()
 
     /** Parent ids subscribed to (see [watch]); [pendingSubscriptions] are not acknowledged yet. */
     private var watched = emptySet<String>()
@@ -140,7 +155,6 @@ internal class MediaConnection(
     /** User asked to try again: reload the root if connected, else reconnect. */
     fun retry() {
         reconnects = 0
-        legacySearchSeedDisabled = false
         val b = browser
         if (b != null && b.isConnected) {
             connectJob?.cancel()
@@ -205,52 +219,7 @@ internal class MediaConnection(
                     .setMediaId(fw.root)
                     .setMediaMetadata(MediaMetadata.Builder().setIsBrowsable(true).setIsPlayable(false).setExtras(extras).build())
                     .build()
-                var search = extras?.getBoolean(MediaKeys.SEARCH_SUPPORTED, false) == true
-                if (search && !legacySearchSeedDisabled) {
-                    // media3's legacy MediaBrowserImplLegacy creates its MediaBrowserCompat map
-                    // entry only in getLibraryRoot(); search()/getSearchResult() look it up by
-                    // the null params and otherwise fail locally with RESULT_ERROR_SESSION_DISCONNECTED.
-                    // Seed it with our already-connected browser so real search can reach the app.
-                    val seeded = try {
-                        withTimeoutOrNull(CONNECT_TIMEOUT_MS) { b.getLibraryRoot(null).await() }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Log.w(TAG, "legacy root seed for ${app.packageName} failed: $e")
-                        null
-                    }
-                    if (browser !== b) return
-                    if (seeded == null || seeded.resultCode != LibraryResult.RESULT_SUCCESS) {
-                        Log.w(TAG, "legacy root seed for ${app.packageName} code=${seeded?.resultCode ?: "timeout"}; search off")
-                        search = false
-                        // Disable seeding for this connection's future reconnects even on an
-                        // immediate result error (no repeated 10 s seed), and on timeout/failed
-                        // connection drop the browser cleanly so a late media3 GetLibraryRootCallback
-                        // can't release it behind our back leaving a stale Ready.
-                        legacySearchSeedDisabled = true
-                        // Drop the old browser cleanly (also on timeout, where the media3
-                        // GetLibraryRootCallback is still registered and could later release it
-                        // behind our back) and reconnect once without the seed.
-                        Log.w(TAG, "legacy search seed unavailable for ${app.packageName}; reconnecting without seed")
-                        browser = null
-                        dropLegacy()
-                        runCatching { b.release() }
-                        if (released) return
-                        if (reconnects >= MAX_RECONNECTS) {
-                            fail(context.getString(R.string.media_error_open, app.label))
-                            return
-                        }
-                        _status.value = Status.Connecting
-                        val wait = 1_000L shl reconnects++
-                        connectJob = scope.launch {
-                            delay(wait)
-                            doConnect()
-                        }
-                        return
-                    }
-                } else if (search) {
-                    search = false
-                }
+                val search = extras?.getBoolean(MediaKeys.SEARCH_SUPPORTED, false) == true
                 reconnects = 0
                 _status.value = Status.Ready(root, hintsOf(extras), search)
                 return
@@ -311,9 +280,51 @@ internal class MediaConnection(
     }
 
     private fun dropLegacy() {
+        dropLegacySearch()
         legacyBrowser?.disconnect()
         legacyBrowser = null
         legacyController = null
+    }
+
+    /**
+     * Disconnects the legacy search browser owned by a call (`only`, when given) and fails any
+     * pending continuations for it immediately. With [only] set, a stale call can never tear down
+     * a newer search's browser.
+     */
+    private fun dropLegacySearch(only: LegacyBrowser? = null) {
+        if (only != null) {
+            if (searchBrowser === only) searchBrowser = null
+            failPendingLegacySearch(only)
+            runCatching { only.disconnect() }
+            return
+        }
+        val sb = searchBrowser
+        searchBrowser = null
+        failPendingLegacySearch(null)
+        runCatching { sb?.disconnect() }
+    }
+
+    private fun failPendingLegacySearch(only: LegacyBrowser?) {
+        val connectCont = legacyConnectCont
+        if (connectCont != null && (only == null || legacyConnectBrowser === only)) {
+            legacyConnectCont = null
+            legacyConnectBrowser = null
+            if (connectCont.isActive) connectCont.resume(false)
+        }
+        val replyCont = legacyReplyCont
+        if (replyCont != null && (only == null || legacyReplyBrowser === only)) {
+            legacyReplyCont = null
+            legacyReplyBrowser = null
+            if (replyCont.isActive) replyCont.resumeWithException(RetryableSearchException(searchError()))
+        }
+    }
+
+    /** Connection loss after connect(): fail any pending search immediately as retryable. */
+    private fun onLegacySearchBrowserLost(browser: LegacyBrowser?) {
+        if (browser == null) return
+        if (searchBrowser === browser) searchBrowser = null
+        failPendingLegacySearch(browser)
+        runCatching { browser.disconnect() }
     }
 
     private fun fail(message: String, restricted: Boolean = false) {
@@ -359,8 +370,8 @@ internal class MediaConnection(
         } else {
             retry()
         }
-        // A root load may spawn a replacement reconnect job (e.g. legacy seed timeout/failure),
-        // so keep joining the latest connectJob until it settles or the timeout expires.
+        // A root load may spawn a replacement reconnect job, so keep joining the latest
+        // connectJob until it settles or the timeout expires.
         withTimeoutOrNull(CONNECT_TIMEOUT_MS) {
             while (true) {
                 val job = connectJob ?: break
@@ -393,16 +404,262 @@ internal class MediaConnection(
         if (browser?.isConnected != true && !awaitSearchReady()) {
             throw BrowseException(searchError())
         }
-        return try {
-            searchOnce(query, pageSize)
-        } catch (e: RetryableSearchException) {
-            if (!awaitSearchReady()) throw BrowseException(e.error)
+        return if (!library) {
+            // Legacy MediaBrowserService(Compat): direct Android Auto-style support browser search.
+            // Serialize so a stale/cancelled search can never disconnect a newer search's browser.
+            legacySearchMutex.withLock {
+                try {
+                    legacySearchOnce(query, pageSize)
+                } catch (e: RetryableSearchException) {
+                    if (!awaitSearchReady()) throw BrowseException(e.error)
+                    try {
+                        legacySearchOnce(query, pageSize)
+                    } catch (retry: RetryableSearchException) {
+                        throw BrowseException(retry.error)
+                    }
+                }
+            }
+        } else {
             try {
                 searchOnce(query, pageSize)
-            } catch (retry: RetryableSearchException) {
-                throw BrowseException(retry.error)
+            } catch (e: RetryableSearchException) {
+                if (!awaitSearchReady()) throw BrowseException(e.error)
+                try {
+                    searchOnce(query, pageSize)
+                } catch (retry: RetryableSearchException) {
+                    throw BrowseException(retry.error)
+                }
             }
         }
+    }
+
+    private sealed interface LegacySearchReply {
+        data class Found(val items: List<LegacyBrowser.MediaItem>) : LegacySearchReply
+        data object Failed : LegacySearchReply
+    }
+
+    /**
+     * Connects the direct support MediaBrowserCompat for legacy search with Android Auto's
+     * non-null root hints (same keys as [rootHints], no synthetic SEARCH_SUPPORTED key). Lazy:
+     * only called when search actually runs; failures map to searchError without touching the
+     * browse connection/status.
+     */
+    private suspend fun connectLegacySearch(): LegacyBrowser? {
+        searchBrowser?.takeIf { it.isConnected }?.let { return it }
+        dropLegacySearch()
+        var created: LegacyBrowser? = null
+        val connected = try {
+            withTimeoutOrNull(CONNECT_TIMEOUT_MS) {
+                suspendCancellableCoroutine<Boolean> { cont ->
+                    var owned: LegacyBrowser? = null
+                    val callback = object : LegacyBrowser.ConnectionCallback() {
+                        override fun onConnected() {
+                            if (legacyConnectCont === cont) {
+                                legacyConnectCont = null
+                                legacyConnectBrowser = null
+                            }
+                            if (cont.isActive) cont.resume(true)
+                        }
+
+                        override fun onConnectionFailed() = onLegacySearchBrowserLost(owned)
+
+                        override fun onConnectionSuspended() = onLegacySearchBrowserLost(owned)
+                    }
+                    legacyConnectCont = cont
+                    cont.invokeOnCancellation {
+                        if (legacyConnectCont === cont) {
+                            legacyConnectCont = null
+                            legacyConnectBrowser = null
+                        }
+                    }
+                    try {
+                        val browser = LegacyBrowser(context, app.service, callback, rootHints())
+                        owned = browser
+                        created = browser
+                        legacyConnectBrowser = browser
+                        searchBrowser = browser
+                        browser.connect()
+                    } catch (e: Exception) {
+                        legacyConnectCont = null
+                        legacyConnectBrowser = null
+                        Log.w(TAG, "legacy search browser for ${app.packageName} failed: $e")
+                        if (cont.isActive) cont.resume(false)
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            created?.let { dropLegacySearch(only = it) }
+            throw e
+        }
+        val sb = created ?: searchBrowser
+        if (connected != true || sb == null || !sb.isConnected) {
+            Log.w(TAG, "legacy search browser for ${app.packageName} did not connect")
+            dropLegacySearch(only = sb)
+            return null
+        }
+        return sb
+    }
+
+    private suspend fun legacySearchOnce(query: String, pageSize: Int): List<MediaItem> {
+        val sb = connectLegacySearch() ?: throw RetryableSearchException(searchError())
+        val reply = try {
+            withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
+                suspendCancellableCoroutine<LegacySearchReply> { cont ->
+                    val callback = object : LegacyBrowser.SearchCallback() {
+                        override fun onSearchResult(query: String, extras: Bundle?, items: List<LegacyBrowser.MediaItem>) {
+                            if (legacyReplyCont === cont) {
+                                legacyReplyCont = null
+                                legacyReplyBrowser = null
+                            }
+                            if (cont.isActive) cont.resume(LegacySearchReply.Found(items))
+                        }
+
+                        override fun onError(query: String, extras: Bundle?) {
+                            if (legacyReplyCont === cont) {
+                                legacyReplyCont = null
+                                legacyReplyBrowser = null
+                            }
+                            if (cont.isActive) cont.resume(LegacySearchReply.Failed)
+                        }
+                    }
+                    legacyReplyCont = cont
+                    legacyReplyBrowser = sb
+                    cont.invokeOnCancellation {
+                        if (legacyReplyCont === cont) {
+                            legacyReplyCont = null
+                            legacyReplyBrowser = null
+                        }
+                    }
+                    try {
+                        sb.search(query, Bundle.EMPTY, callback)
+                    } catch (e: Exception) {
+                        if (legacyReplyCont === cont) {
+                            legacyReplyCont = null
+                            legacyReplyBrowser = null
+                        }
+                        Log.w(TAG, "legacy search call for ${app.packageName} failed: $e")
+                        if (cont.isActive) cont.resumeWithException(e)
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            // Cancelled refresh/back: disconnect only this call's browser so no stale callback lingers.
+            dropLegacySearch(only = sb)
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "legacy search for ${app.packageName} failed: $e")
+            dropLegacySearch(only = sb)
+            throw RetryableSearchException(searchError())
+        }
+        return when (reply) {
+            is LegacySearchReply.Found -> {
+                // Copy all fields on main, then bound the page and convert/compress icons off-main.
+                val limit = pageSize.coerceIn(1, MAX_LEGACY_SEARCH_RESULTS)
+                val data = reply.items.take(limit).map { it.toSearchData() }
+                withContext(Dispatchers.Default) {
+                    data.mapNotNull { item ->
+                        runCatching { item.toMedia3Item() }
+                            .onFailure { Log.w(TAG, "legacy search item conversion failed: $it") }
+                            .getOrNull()
+                    }
+                }
+            }
+            LegacySearchReply.Failed -> {
+                if (!sb.isConnected) {
+                    dropLegacySearch(only = sb)
+                    throw RetryableSearchException(searchError())
+                }
+                throw BrowseException(searchError())
+            }
+            null -> {
+                // Timed out: if the browser itself dropped it is retryable; always release this call's
+                // browser so no pending service callback lingers.
+                val stillConnected = sb.isConnected
+                dropLegacySearch(only = sb)
+                if (!stillConnected) throw RetryableSearchException(searchError())
+                throw BrowseException(searchError())
+            }
+        }
+    }
+
+    private data class LegacySearchItemData(
+        val mediaId: String,
+        val title: String?,
+        val subtitle: String?,
+        val description: String?,
+        val extras: Bundle?,
+        val artworkUri: android.net.Uri?,
+        val icon: Bitmap?,
+        val browsable: Boolean,
+        val playable: Boolean,
+    )
+
+    /** Copy platform/parcelable fields on the main thread before converting in the background. */
+    private fun LegacyBrowser.MediaItem.toSearchData(): LegacySearchItemData {
+        val desc = description
+        return LegacySearchItemData(
+            mediaId = mediaId ?: desc?.mediaId ?: "",
+            title = desc?.title?.toString(),
+            subtitle = desc?.subtitle?.toString(),
+            description = desc?.description?.toString(),
+            extras = desc?.extras?.let { Bundle(it) },
+            artworkUri = desc?.iconUri,
+            icon = desc?.iconBitmap,
+            browsable = isBrowsable,
+            playable = isPlayable,
+        )
+    }
+
+    private fun LegacySearchItemData.toMedia3Item(): MediaItem {
+        val metadata = MediaMetadata.Builder()
+            .setIsBrowsable(browsable)
+            .setIsPlayable(playable)
+        title?.let { metadata.setTitle(it) }
+        subtitle?.let { metadata.setSubtitle(it) }
+        description?.let { metadata.setDescription(it) }
+        extras?.let { metadata.setExtras(it) }
+        artworkUri?.let { metadata.setArtworkUri(it) }
+        legacyArtworkData(icon)?.let { metadata.setArtworkData(it) }
+        return MediaItem.Builder()
+            .setMediaId(mediaId)
+            .setMediaMetadata(metadata.build())
+            .build()
+    }
+
+    /** Bounded bitmap-to-bytes conversion for legacy search item icons (PNG with alpha, else JPEG). */
+    private fun legacyArtworkData(bitmap: Bitmap?): ByteArray? {
+        if (bitmap == null || bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return null
+        return runCatching {
+            val maxPx = MediaKeys.ART_SIZE_PX
+            val scaled = if (bitmap.width > maxPx || bitmap.height > maxPx) {
+                val scale = minOf(maxPx.toFloat() / bitmap.width, maxPx.toFloat() / bitmap.height)
+                Bitmap.createScaledBitmap(
+                    bitmap,
+                    (bitmap.width * scale).toInt().coerceAtLeast(1),
+                    (bitmap.height * scale).toInt().coerceAtLeast(1),
+                    true,
+                )
+            } else {
+                bitmap
+            }
+            try {
+                val out = java.io.ByteArrayOutputStream()
+                if (scaled.hasAlpha()) {
+                    scaled.compress(Bitmap.CompressFormat.PNG, 100, out)
+                } else {
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                }
+                var bytes = out.toByteArray()
+                if (bytes.isEmpty() || bytes.size > MAX_LEGACY_ART_BYTES) {
+                    out.reset()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                    bytes = out.toByteArray()
+                }
+                bytes.takeIf { it.isNotEmpty() && it.size <= MAX_LEGACY_ART_BYTES }
+            } finally {
+                if (scaled !== bitmap) scaled.recycle()
+            }
+        }.getOrNull()
     }
 
     private suspend fun searchOnce(query: String, pageSize: Int): List<MediaItem> = coroutineScope {
@@ -836,6 +1093,9 @@ internal class MediaConnection(
         private const val TAG = "AareMedia"
         private const val CONNECT_TIMEOUT_MS = 10_000L
         private const val SEARCH_NOTIFY_TIMEOUT_MS = 3_000L
+        private const val SEARCH_TIMEOUT_MS = 10_000L
+        private const val MAX_LEGACY_ART_BYTES = 512 * 1024
+        private const val MAX_LEGACY_SEARCH_RESULTS = 200
         private const val NOTICE_MS = 10_000L
         private const val MAX_RECONNECTS = 5
         private const val MAX_ACTIONS = 4
