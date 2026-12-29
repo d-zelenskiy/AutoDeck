@@ -50,6 +50,10 @@ data class SpatialTokens(
     val mapFill: Color,
     /** Near-opaque scrim under fullscreen app screens so their content stays readable over the map. */
     val appScrim: Color,
+    /** Lighter scrim under glass-capable native app screens so the map backdrop stays visible. */
+    val screenScrim: Color,
+    /** Near-opaque panel fill for surfaces that must never be glass (keyboards, text compose, overflow panels). */
+    val sheetFill: Color,
     val tabScrim: Color,
     val chipFill: Color,
     val chipActive: Color,
@@ -78,6 +82,8 @@ object SpatialGlassTokens {
         navCardFill = Color(0xFF12161E).copy(alpha = 0.60f),
         mapFill = Color(0xFF12161E).copy(alpha = 0.28f),
         appScrim = Color(0xFF070A10).copy(alpha = 0.88f),
+        screenScrim = Color(0xFF070A10).copy(alpha = 0.48f),
+        sheetFill = Color(0xFF12161E).copy(alpha = 0.96f),
         tabScrim = Color.Black.copy(alpha = 0.35f),
         chipFill = Color.White.copy(alpha = 0.08f),
         chipActive = Color.White.copy(alpha = 0.24f),
@@ -105,6 +111,8 @@ object SpatialGlassTokens {
         navCardFill = Color.White.copy(alpha = 0.24f),
         mapFill = Color.White.copy(alpha = 0.16f),
         appScrim = Color(0xFFF2F8FD).copy(alpha = 0.90f),
+        screenScrim = Color(0xFFF2F8FD).copy(alpha = 0.55f),
+        sheetFill = Color(0xFFF2F8FD).copy(alpha = 0.96f),
         tabScrim = Color.White.copy(alpha = 0.25f),
         chipFill = Color.White.copy(alpha = 0.40f),
         chipActive = Color.White.copy(alpha = 0.65f),
@@ -148,11 +156,15 @@ fun Modifier.liquidGlass(
     enabled: Boolean = true,
     pressScale: Float = 0.95f,
     drawShadow: Boolean = true,
+    sharedInteractionSource: MutableInteractionSource? = null,
+    showHighlight: Boolean = true,
 ): Modifier {
-    val interaction = remember { MutableInteractionSource() }
+    val fallbackInteraction = remember { MutableInteractionSource() }
+    val interaction = sharedInteractionSource ?: fallbackInteraction
     val pressed by interaction.collectIsPressedAsState()
+    val interactive = onClick != null || sharedInteractionSource != null
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled && onClick != null) pressScale else 1f,
+        targetValue = if (pressed && enabled && interactive) pressScale else 1f,
         animationSpec = tween(durationMillis = 90),
         label = "spatialGlassPress",
     )
@@ -181,7 +193,7 @@ fun Modifier.liquidGlass(
     return modifier
         .clip(shape)
         .drawBehind {
-            drawGlassContent(tokens, shape, backdrop, bounds.value, fill, pressed && onClick != null, cache)
+            drawGlassContent(tokens, shape, backdrop, bounds.value, fill, pressed && interactive, showHighlight, cache)
         }
 }
 
@@ -207,6 +219,7 @@ fun Modifier.spatialChip(
     enabled = enabled,
     pressScale = 0.94f,
     drawShadow = false,
+    showHighlight = !accent,
 )
 
 /**
@@ -335,6 +348,7 @@ private fun DrawScope.drawGlassContent(
     bounds: Rect,
     fill: Color,
     pressed: Boolean,
+    showHighlight: Boolean,
     cache: GlassDrawCache,
 ) {
     // 1. Low-res map snapshot sample matching the card's rectangle in root coordinates.
@@ -373,8 +387,10 @@ private fun DrawScope.drawGlassContent(
     }
     // 2. Translucent tint fill.
     drawRect(fill)
-    // 3. Inner top highlight.
-    cache.topHighlight(size.height, tokens.topHighlight)?.let { drawRect(it) }
+    // 3. Inner top highlight (skipped on accent fills so white text keeps its contrast).
+    if (showHighlight) {
+        cache.topHighlight(size.height, tokens.topHighlight)?.let { drawRect(it) }
+    }
     // 4. 1dp specular rim (2dp stroke, outer half clipped by the glass shape) + press flash.
     val path = cache.pathFor(shape, size, layoutDirection, this)
     val rim = cache.rimBrush(width = size.width, height = size.height, colors = tokens.rimColors)

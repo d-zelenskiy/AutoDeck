@@ -494,9 +494,16 @@ internal fun HybridShell(
                     Column(Modifier.weight(1f).fillMaxHeight()) {
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             val skin = LocalSpatialSkin.current
-                            // Fullscreen apps stay readable over the map backdrop.
+                            // Glass-capable native app screens keep the map visible through a lighter
+                            // scrim; templates/CarPlay/hosted surfaces stay opaque for readability.
                             if (skin != null && state.screen is CarScreen.App) {
-                                Box(Modifier.fillMaxSize().background(skin.tokens.appScrim))
+                                val kind = state.app((state.screen as CarScreen.App).appId)?.kind
+                                val scrim = when (kind) {
+                                    CarAppKind.MEDIA, CarAppKind.MESSAGING, CarAppKind.PHONE,
+                                    CarAppKind.SETTINGS, CarAppKind.NOTIFICATIONS -> skin.tokens.screenScrim
+                                    else -> skin.tokens.appScrim
+                                }
+                                Box(Modifier.fillMaxSize().background(scrim))
                             }
                             when (val screen = state.screen) {
                                 CarScreen.Dashboard -> HybridDashboard(state, actions, navMap, palette, Modifier.fillMaxSize().padding(16.dp))

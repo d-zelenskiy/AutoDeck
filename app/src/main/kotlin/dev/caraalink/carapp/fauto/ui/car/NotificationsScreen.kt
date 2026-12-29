@@ -5,6 +5,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,6 +60,7 @@ import kotlinx.coroutines.delay
 import dev.caraalink.carapp.fauto.media.Placeholder
 import dev.caraalink.carapp.fauto.notify.CarNotificationListener
 import dev.caraalink.ui.AppPermissions
+import dev.caraalink.ui.theme.spatial.liquidGlass
 
 /** The notification centre: the latest messages, newest first, with their actions. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -74,7 +76,12 @@ internal fun NotificationsScreen(ui: CarUiState, modifier: Modifier) {
         }
     }
     val driving = ui.drivingRestricted
-    val palette = remember(ui.shellStyle, ui.night) { paletteFor(ui.shellStyle, ui.night).forClassic() }
+    val skin = LocalSpatialSkin.current
+    val palette = remember(ui.shellStyle, ui.night, skin != null) {
+        val p = paletteFor(ui.shellStyle, ui.night)
+        if (skin != null) p else p.forClassic()
+    }
+    val rootModifier = if (skin != null) modifier else modifier.background(palette.bg)
     // Key-triggered focus restoration: when a close button is activated by the rotary controller or
     // D-pad, focus moves to the neighbouring card's close button after this one is removed.
     var focusedDismissKey by remember { mutableStateOf<String?>(null) }
@@ -103,7 +110,7 @@ internal fun NotificationsScreen(ui: CarUiState, modifier: Modifier) {
     if (!CarNotificationListener.accessGranted(context)) {
         Placeholder(
             stringResource(R.string.notif_no_access), loading = false, icon = Icons.Rounded.Notifications,
-            modifier = modifier.background(palette.bg),
+            modifier = rootModifier,
             action = {
                 Pill(
                     stringResource(R.string.permission_open_notification_access), selected = true,
@@ -115,17 +122,18 @@ internal fun NotificationsScreen(ui: CarUiState, modifier: Modifier) {
     }
     if (ui.history.isEmpty()) {
         Placeholder(stringResource(R.string.notif_empty), loading = false, icon = Icons.Rounded.Notifications,
-            modifier = modifier.background(palette.bg))
+            modifier = rootModifier)
         return
     }
     LazyColumn(
-        modifier.background(palette.bg),
+        rootModifier,
         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.notif_title), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                Text(stringResource(R.string.notif_title), style = MaterialTheme.typography.headlineSmall,
+                    color = if (skin != null) palette.text else Color.Unspecified, modifier = Modifier.weight(1f))
                 Pill(stringResource(R.string.notif_clear_all), selected = false, onClick = {
                     focusedDismissKey = null
                     pendingFocusKey = null
@@ -166,7 +174,9 @@ private fun NotificationCard(
     onDismissFocusChanged: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(24.dp)
+    val skin = LocalSpatialSkin.current
+    val shape = if (skin != null) SpatialOuterShape else RoundedCornerShape(24.dp)
+    val dismissInteraction = remember { MutableInteractionSource() }
     val time = DateUtils.getRelativeTimeSpanString(
         n.timeMs, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE,
     ).toString()
@@ -182,13 +192,18 @@ private fun NotificationCard(
             onDismissFocusRequested()
         }
     }
-    Column(
+    val cardModifier = if (skin != null) {
+        Modifier.fillMaxWidth()
+            .liquidGlass(skin.tokens, shape, skin.map, fill = skin.tokens.fill, onClick = null)
+            .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 16.dp)
+    } else {
         Modifier.fillMaxWidth()
             .clip(shape)
             .background(palette.card)
             .border(1.dp, palette.line, shape)
-            .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 16.dp),
-    ) {
+            .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 16.dp)
+    }
+    Column(cardModifier) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -228,28 +243,61 @@ private fun NotificationCard(
                 softWrap = false,
             )
             Spacer(Modifier.width(8.dp))
+            val dismissClick = if (skin != null) {
+                Modifier.clickable(
+                    interactionSource = dismissInteraction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onDismiss,
+                )
+            } else {
+                Modifier.clickable(role = Role.Button, onClick = onDismiss)
+            }
             Box(
                 Modifier.size(48.dp)
                     .clip(CircleShape)
                     .carFocusHighlight(CircleShape)
                     .focusRequester(dismissFocus)
                     .onFocusChanged { onDismissFocusChanged(it.isFocused) }
-                    .clickable(role = Role.Button, onClick = onDismiss),
+                    .then(dismissClick),
                 contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    Modifier.size(40.dp)
-                        .clip(CircleShape)
-                        .background(palette.card2)
-                        .border(1.dp, palette.line, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.notif_dismiss),
-                        tint = palette.muted,
-                        modifier = Modifier.size(20.dp),
-                    )
+                if (skin != null) {
+                    Box(
+                        Modifier.size(40.dp)
+                            .liquidGlass(
+                                tokens = skin.tokens,
+                                shape = CircleShape,
+                                backdrop = skin.map,
+                                fill = skin.tokens.chipFill,
+                                pressScale = 0.95f,
+                                drawShadow = false,
+                                sharedInteractionSource = dismissInteraction,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.notif_dismiss),
+                            tint = skin.tokens.inkSecondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                } else {
+                    Box(
+                        Modifier.size(40.dp)
+                            .clip(CircleShape)
+                            .background(palette.card2)
+                            .border(1.dp, palette.line, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.notif_dismiss),
+                            tint = palette.muted,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
             }
         }

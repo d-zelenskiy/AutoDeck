@@ -33,6 +33,21 @@ import androidx.compose.ui.unit.dp
 /** A pill with an optional icon: tabs, "Retry", error actions. */
 @Composable
 internal fun CarPill(text: String, selected: Boolean, onClick: () -> Unit, icon: ImageVector? = null) {
+    val skin = LocalSpatialSkin.current
+    if (skin != null) {
+        val fg = spatialPillColors(skin, selected).second
+        Row(
+            Modifier.height(56.dp).spatialPill(skin, selected = selected, onClick = onClick).padding(horizontal = 22.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (icon != null) {
+                Icon(icon, null, tint = fg, modifier = Modifier.size(28.dp))
+                Spacer(Modifier.width(10.dp))
+            }
+            Text(text, style = MaterialTheme.typography.labelLarge, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        return
+    }
     val bg = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
     val fg = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
     Row(

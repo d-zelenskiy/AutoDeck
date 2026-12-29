@@ -22,8 +22,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -98,9 +100,16 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import dev.caraalink.R
+import dev.caraalink.carapp.fauto.ui.car.LocalSpatialSkin
 import dev.caraalink.carapp.fauto.ui.car.PlaybackProgressMath
+import dev.caraalink.carapp.fauto.ui.car.SpatialCircleButton
+import dev.caraalink.carapp.fauto.ui.car.SpatialGlassSurface
+import dev.caraalink.carapp.fauto.ui.car.SpatialInnerShape
+import dev.caraalink.carapp.fauto.ui.car.SpatialOuterShape
+import dev.caraalink.carapp.fauto.ui.car.SpatialSkin
 import dev.caraalink.carapp.fauto.ui.car.carFocusHighlight
 import dev.caraalink.carapp.fauto.ui.theme.LocalCarDimens
+import dev.caraalink.ui.theme.spatial.liquidGlass
 
 /**
  * Now playing, adapted to the dark-glass reference: album card with a soft glass backdrop,
@@ -139,6 +148,7 @@ internal fun NowPlayingView(
         return
     }
     var overflowToShow by remember { mutableStateOf<List<PlayerActions.Chip>?>(null) }
+    val skin = LocalSpatialSkin.current
     Box(Modifier.fillMaxSize()) {
         BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 12.dp)) {
             val portrait = maxHeight > maxWidth
@@ -165,11 +175,14 @@ internal fun NowPlayingView(
                         NowPlayingArtwork(
                             info.art,
                             radius = 28.dp,
+                            skin = skin,
                             modifier = Modifier.weight(1f, fill = false).sizeIn(maxWidth = 420.dp).fillMaxWidth().aspectRatio(1f),
                         )
                         Spacer(Modifier.height(16.dp))
-                        Column(
-                            Modifier.fillMaxWidth().onSizeChanged { infoHeightDp = with(density) { it.height.toDp() } },
+                        InfoPane(
+                            skin = skin,
+                            modifier = Modifier.fillMaxWidth().onSizeChanged { infoHeightDp = with(density) { it.height.toDp() } },
+                            contentModifier = Modifier.fillMaxWidth(),
                         ) {
                             state.error?.let { ErrorCard(it, Modifier.fillMaxWidth()); Spacer(Modifier.height(8.dp)) }
                             TrackHeader(info, app, compact = false)
@@ -195,10 +208,16 @@ internal fun NowPlayingView(
                             NowPlayingArtwork(
                                 info.art,
                                 radius = if (compact) 20.dp else 26.dp,
+                                skin = skin,
                                 modifier = Modifier.heightIn(max = 360.dp).fillMaxHeight().aspectRatio(1f),
                             )
                             Spacer(Modifier.width(if (compact) 16.dp else 24.dp))
-                            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Center) {
+                            InfoPane(
+                                skin = skin,
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                                contentModifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.Center,
+                            ) {
                                 state.error?.let { ErrorCard(it, Modifier.fillMaxWidth()); Spacer(Modifier.height(if (compact) 6.dp else 10.dp)) }
                                 if (!compact) {
                                     TrackHeader(info, app, compact = false)
@@ -228,12 +247,48 @@ internal fun NowPlayingView(
 
 private val PortraitFooterReserve = 44.dp
 
+/**
+ * Now-playing info pane. In Spatial Glass the glass surface is a sibling behind the content
+ * column, so the seek-bar ticker and equalizer animation never sit under the glass layer.
+ */
+@Composable
+private fun InfoPane(
+    skin: SpatialSkin?,
+    modifier: Modifier,
+    contentModifier: Modifier,
+    verticalArrangement: Arrangement.Vertical = Arrangement.Top,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    if (skin == null) {
+        Column(modifier, verticalArrangement = verticalArrangement, content = content)
+        return
+    }
+    Box(modifier) {
+        Box(
+            Modifier.matchParentSize().liquidGlass(
+                tokens = skin.tokens,
+                shape = SpatialOuterShape,
+                backdrop = skin.map,
+                fill = skin.tokens.orbiterFill,
+                onClick = null,
+            ),
+        )
+        Column(
+            contentModifier.padding(20.dp),
+            verticalArrangement = verticalArrangement,
+            content = content,
+        )
+    }
+}
+
 /** Album card with a subtle 1 dp outline and primary halo ring. */
 @Composable
-private fun NowPlayingArtwork(art: Bitmap?, radius: Dp, modifier: Modifier) {
+private fun NowPlayingArtwork(art: Bitmap?, radius: Dp, skin: SpatialSkin?, modifier: Modifier) {
     val cs = MaterialTheme.colorScheme
     val night = cs.background.luminance() < 0.5f
-    val shape = RoundedCornerShape(radius)
+    val artRadius = if (skin != null) 26.dp else radius
+    val shape = if (skin != null) SpatialOuterShape else RoundedCornerShape(radius)
+    val rimColor = skin?.tokens?.rimColors?.first() ?: cs.outlineVariant
     Box(
         modifier
             .drawBehind {
@@ -242,21 +297,23 @@ private fun NowPlayingArtwork(art: Bitmap?, radius: Dp, modifier: Modifier) {
                     color = cs.primary.copy(alpha = if (night) 0.17f else 0.09f),
                     topLeft = Offset(-halo, -halo),
                     size = Size(size.width + halo * 2f, size.height + halo * 2f),
-                    cornerRadius = CornerRadius(radius.toPx() + halo, radius.toPx() + halo),
+                    cornerRadius = CornerRadius(artRadius.toPx() + halo, artRadius.toPx() + halo),
                 )
             }
             .clip(shape)
-            .border(1.dp, cs.outlineVariant, shape),
+            .border(1.dp, rimColor, shape),
         contentAlignment = Alignment.Center,
     ) {
         ArtBox(art, Icons.Rounded.MusicNote, Modifier.fillMaxSize(), shape)
-        Box(
-            Modifier.fillMaxSize().border(
-                1.5.dp,
-                cs.primary.copy(alpha = if (night) 0.38f else 0.24f),
-                shape,
-            ),
-        )
+        if (skin == null) {
+            Box(
+                Modifier.fillMaxSize().border(
+                    1.5.dp,
+                    cs.primary.copy(alpha = if (night) 0.38f else 0.24f),
+                    shape,
+                ),
+            )
+        }
     }
 }
 
@@ -615,6 +672,21 @@ internal fun GlassCircleButton(
     visualSize: Dp = 64.dp,
     iconSize: Dp = 30.dp,
 ) {
+    val skin = LocalSpatialSkin.current
+    if (skin != null) {
+        SpatialCircleButton(
+            skin = skin,
+            label = label,
+            onClick = onClick,
+            modifier = modifier,
+            enabled = enabled,
+            touchSize = size,
+            visualSize = visualSize,
+        ) {
+            Icon(icon, null, tint = skin.tokens.ink, modifier = Modifier.size(iconSize))
+        }
+        return
+    }
     val cs = MaterialTheme.colorScheme
     val night = cs.background.luminance() < 0.5f
     val fill = if (night) cs.surfaceContainer.copy(alpha = 0.58f) else cs.surfaceContainerLowest.copy(alpha = 0.80f)
@@ -798,8 +870,25 @@ private fun PlayerActionChip(
     val cs = MaterialTheme.colorScheme
     val action = chip.action
     val iconBitmap = rememberIcon(hub.art, action.icon, 96)
+    val skin = LocalSpatialSkin.current
     if (chip.style == PlayerActions.Style.CIRCLE) {
         val shape = CircleShape
+        if (skin != null) {
+            SpatialCircleButton(
+                skin = skin,
+                label = chip.contentDescription,
+                onClick = { action.run() },
+                touchSize = 76.dp,
+                visualSize = 64.dp,
+            ) {
+                when {
+                    chip.sparkle -> Icon(Icons.Rounded.AutoAwesome, null, tint = cs.primary, modifier = Modifier.size(30.dp))
+                    iconBitmap != null -> Icon(iconBitmap.asImageBitmap(), null, tint = cs.primary, modifier = Modifier.size(30.dp))
+                    else -> Icon(Icons.Rounded.MusicNote, null, tint = cs.primary, modifier = Modifier.size(30.dp))
+                }
+            }
+            return
+        }
         Box(
             Modifier.size(76.dp).clip(shape).carFocusHighlight(shape).clickable { action.run() }
                 .semantics { contentDescription = chip.contentDescription },
@@ -823,6 +912,47 @@ private fun PlayerActionChip(
     val shape = RoundedCornerShape(pillHeight / 2)
     val touchShape = RoundedCornerShape(38.dp)
     val borderColor = if (chip.sparkle) cs.primary.copy(alpha = 0.55f) else cs.outlineVariant
+    if (skin != null) {
+        val interaction = remember { MutableInteractionSource() }
+        Box(
+            Modifier.width(touchWidthDp.dp).height(76.dp).clip(touchShape).carFocusHighlight(touchShape)
+                .clickable(interactionSource = interaction, indication = null) { action.run() }
+                .semantics { contentDescription = chip.contentDescription },
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                Modifier.width(visualWidthDp.dp).height(pillHeight)
+                    .liquidGlass(
+                        tokens = skin.tokens,
+                        shape = shape,
+                        backdrop = skin.map,
+                        fill = skin.tokens.chipFill,
+                        pressScale = 0.95f,
+                        drawShadow = false,
+                        sharedInteractionSource = interaction,
+                    )
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                when {
+                    chip.sparkle -> Icon(Icons.Rounded.AutoAwesome, null, tint = cs.primary, modifier = Modifier.size(28.dp))
+                    iconBitmap != null -> Icon(iconBitmap.asImageBitmap(), null, tint = cs.primary, modifier = Modifier.size(28.dp))
+                }
+                if (chip.label.isNotEmpty()) {
+                    Text(
+                        chip.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = skin.tokens.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Start,
+                    )
+                }
+            }
+        }
+        return
+    }
     Box(
         Modifier.width(touchWidthDp.dp).height(76.dp).clip(touchShape).carFocusHighlight(touchShape)
             .clickable { action.run() }
@@ -876,9 +1006,39 @@ private fun QueueChip(
         )
         return
     }
+    val skin = LocalSpatialSkin.current
     val pillHeight = 60.dp
     val shape = RoundedCornerShape(pillHeight / 2)
     val touchShape = RoundedCornerShape(38.dp)
+    if (skin != null) {
+        val interaction = remember { MutableInteractionSource() }
+        Box(
+            Modifier.width(touchWidthDp.dp).height(76.dp).clip(touchShape).carFocusHighlight(touchShape)
+                .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+                .semantics { contentDescription = label },
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                Modifier.width(visualWidthDp.dp).height(pillHeight)
+                    .liquidGlass(
+                        tokens = skin.tokens,
+                        shape = shape,
+                        backdrop = skin.map,
+                        fill = skin.tokens.chipFill,
+                        pressScale = 0.95f,
+                        drawShadow = false,
+                        sharedInteractionSource = interaction,
+                    )
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = cs.primary, modifier = Modifier.size(28.dp))
+                Text(label, style = MaterialTheme.typography.labelLarge, color = skin.tokens.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        return
+    }
     Box(
         Modifier.width(touchWidthDp.dp).height(76.dp).clip(touchShape).carFocusHighlight(touchShape)
             .clickable(onClick = onClick)
@@ -904,34 +1064,65 @@ private fun QueueChip(
 private fun ActionOverflowPanel(hub: DefaultMediaHub, actions: List<PlayerActions.Chip>, onDismiss: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
+    val skin = LocalSpatialSkin.current
     BackHandler(enabled = true) { onDismiss() }
+    val dimColor = if (skin != null) {
+        if (skin.tokens.dark) Color(0xFF070A10).copy(alpha = 0.45f) else Color(0xFF0B1220).copy(alpha = 0.25f)
+    } else {
+        Color.Black.copy(alpha = 0.28f)
+    }
     Box(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f))
+        Modifier.fillMaxSize().background(dimColor)
             .clickable(interactionSource = interaction, indication = null, onClick = onDismiss),
     ) {
-        Column(
-            Modifier.align(Alignment.Center)
-                .widthIn(max = 460.dp).fillMaxWidth()
-                .heightIn(max = 460.dp)
-                .clip(RoundedCornerShape(28.dp))
-                .background(cs.surfaceContainerHigh)
-                .border(1.dp, cs.outlineVariant, RoundedCornerShape(28.dp))
+        val panelShape = if (skin != null) SpatialOuterShape else RoundedCornerShape(28.dp)
+        val panelBase = Modifier.align(Alignment.Center)
+            .widthIn(max = 460.dp).fillMaxWidth()
+            .heightIn(max = 460.dp)
+        val panelModifier = if (skin != null) {
+            panelBase
+                .clip(panelShape)
+                .background(skin.tokens.sheetFill)
+                .border(1.dp, skin.tokens.rimColors.first(), panelShape)
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
                 .verticalScroll(rememberScrollState())
-                .padding(8.dp),
-        ) {
+                .padding(8.dp)
+        } else {
+            panelBase
+                .clip(panelShape)
+                .background(cs.surfaceContainerHigh)
+                .border(1.dp, cs.outlineVariant, panelShape)
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
+                .verticalScroll(rememberScrollState())
+                .padding(8.dp)
+        }
+        Column(panelModifier) {
             actions.forEach { chip ->
                 val action = chip.action
                 val iconBitmap = rememberIcon(hub.art, action.icon, 120)
-                Row(
+                val rowShape = if (skin != null) SpatialInnerShape else RoundedCornerShape(20.dp)
+                val rowModifier = if (skin != null) {
                     Modifier.fillMaxWidth().heightIn(min = 64.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .carFocusHighlight(RoundedCornerShape(20.dp))
+                        .clip(rowShape)
+                        .background(skin.tokens.chipFill)
+                        .carFocusHighlight(rowShape)
                         .clickable {
                             onDismiss()
                             action.run()
                         }
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                } else {
+                    Modifier.fillMaxWidth().heightIn(min = 64.dp)
+                        .clip(rowShape)
+                        .carFocusHighlight(rowShape)
+                        .clickable {
+                            onDismiss()
+                            action.run()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                }
+                Row(
+                    rowModifier,
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
@@ -943,7 +1134,7 @@ private fun ActionOverflowPanel(hub: DefaultMediaHub, actions: List<PlayerAction
                     Text(
                         chip.label.ifEmpty { action.id },
                         style = MaterialTheme.typography.labelLarge,
-                        color = cs.onSurface,
+                        color = skin?.tokens?.ink ?: cs.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -961,37 +1152,62 @@ internal fun QueueView(source: PlaybackSource, state: SourceState, done: () -> U
         return
     }
     val cs = MaterialTheme.colorScheme
+    val skin = LocalSpatialSkin.current
     val list = rememberLazyListState(initialFirstVisibleItemIndex = state.queue.indexOfFirst { it.current }.coerceAtLeast(0))
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
         // keyed on the position too: buggy apps repeat queue ids, and duplicate keys crash the list
         itemsIndexed(state.queue, key = { i, entry -> "$i:${entry.id}" }) { _, entry ->
-            val shape = RoundedCornerShape(24.dp)
-            val rowModifier = if (entry.current) {
-                Modifier.fillMaxWidth().heightIn(min = LocalCarDimens.current.touchTarget).clip(shape)
-                    .background(cs.primary.copy(alpha = 0.16f))
-                    .border(1.dp, cs.primary.copy(alpha = 0.5f), shape)
-                    .carFocusHighlight(shape)
-                    .clickable { source.skipTo(entry); done() }
-            } else {
-                Modifier.fillMaxWidth().heightIn(min = LocalCarDimens.current.touchTarget).clip(shape)
-                    .carFocusHighlight(shape)
-                    .clickable { source.skipTo(entry); done() }
-            }
-            Row(
-                rowModifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            val content: @Composable RowScope.() -> Unit = {
                 Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
                     if (entry.current) Icon(Icons.Rounded.GraphicEq, null, tint = cs.primary)
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(entry.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(entry.title, style = MaterialTheme.typography.titleMedium,
+                        color = if (skin != null) skin.tokens.ink else Color.Unspecified,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (entry.subtitle.isNotEmpty()) {
-                        Text(entry.subtitle, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
+                        Text(entry.subtitle, style = MaterialTheme.typography.bodyMedium,
+                            color = if (skin != null) (if (entry.current) skin.tokens.ink else skin.tokens.inkSecondary) else cs.onSurfaceVariant,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
+            }
+            if (skin != null) {
+                SpatialGlassSurface(
+                    skin = skin,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = SpatialInnerShape,
+                    fill = if (entry.current) skin.tokens.chipActive else skin.tokens.fill,
+                    onClick = { source.skipTo(entry); done() },
+                    pressScale = 0.95f,
+                    drawShadow = false,
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = LocalCarDimens.current.touchTarget)
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        content = content,
+                    )
+                }
+            } else {
+                val shape = RoundedCornerShape(24.dp)
+                val rowModifier = if (entry.current) {
+                    Modifier.fillMaxWidth().heightIn(min = LocalCarDimens.current.touchTarget).clip(shape)
+                        .background(cs.primary.copy(alpha = 0.16f))
+                        .border(1.dp, cs.primary.copy(alpha = 0.5f), shape)
+                        .carFocusHighlight(shape)
+                        .clickable { source.skipTo(entry); done() }
+                } else {
+                    Modifier.fillMaxWidth().heightIn(min = LocalCarDimens.current.touchTarget).clip(shape)
+                        .carFocusHighlight(shape)
+                        .clickable { source.skipTo(entry); done() }
+                }
+                Row(
+                    rowModifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    content = content,
+                )
             }
         }
     }

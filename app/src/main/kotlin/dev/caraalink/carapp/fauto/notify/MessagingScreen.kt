@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -55,12 +57,18 @@ import dev.caraalink.carapp.fauto.media.Pill
 import dev.caraalink.carapp.fauto.media.Placeholder
 import dev.caraalink.carapp.fauto.ui.car.AppIcon
 import dev.caraalink.carapp.fauto.ui.car.CarAppEntry
+import dev.caraalink.carapp.fauto.ui.car.LocalSpatialSkin
+import dev.caraalink.carapp.fauto.ui.car.SpatialGlassSurface
+import dev.caraalink.carapp.fauto.ui.car.SpatialInnerShape
+import dev.caraalink.carapp.fauto.ui.car.SpatialOuterShape
+import dev.caraalink.carapp.fauto.ui.car.spatialSheet
 import dev.caraalink.carapp.fauto.ui.theme.LocalCarDimens
 import dev.caraalink.carapp.templates.CarKeyboard
 import dev.caraalink.carapp.templates.CarTextField
 import dev.caraalink.carapp.templates.KeyboardMode
 import dev.caraalink.carapp.templates.KeyboardSink
 import dev.caraalink.ui.AppPermissions
+import dev.caraalink.ui.theme.spatial.liquidGlass
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -107,7 +115,8 @@ internal fun MessagingScreen(app: CarAppEntry, driving: Boolean, host: Messaging
         onDispose { if (host.screenBack === back) host.screenBack = null }
     }
 
-    Column(modifier.background(MaterialTheme.colorScheme.background)) {
+    val skin = LocalSpatialSkin.current
+    Column(if (skin != null) modifier else modifier.background(MaterialTheme.colorScheme.background)) {
         TopBar(app, open?.title, onBack = if (open != null) ({ if (replying) replying = false else openKey = null }) else null)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
@@ -156,36 +165,86 @@ internal fun MessagingScreen(app: CarAppEntry, driving: Boolean, runtime: CarRun
 @Composable
 private fun TopBar(app: CarAppEntry, title: String?, onBack: (() -> Unit)?) {
     val d = LocalCarDimens.current
-    Row(
-        Modifier.fillMaxWidth().height(d.touchTarget + 16.dp).padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    val skin = LocalSpatialSkin.current
+    val content: @Composable RowScope.() -> Unit = {
         if (onBack != null) CircleButton(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.common_back), onClick = onBack)
         else Box(Modifier.size(d.touchTarget), contentAlignment = Alignment.Center) { AppIcon(app, 48) }
         Spacer(Modifier.width(12.dp))
-        Text(title ?: app.label, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title ?: app.label, style = MaterialTheme.typography.headlineSmall,
+            color = if (skin != null) skin.tokens.ink else Color.Unspecified,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+    if (skin != null) {
+        Box(
+            Modifier.fillMaxWidth().height(d.touchTarget + 16.dp)
+                .padding(start = 12.dp, end = 12.dp, top = 8.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().height(84.dp)
+                    .liquidGlass(skin.tokens, SpatialOuterShape, skin.map, fill = skin.tokens.fill, drawShadow = false)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                content = content,
+            )
+        }
+    } else {
+        Row(
+            Modifier.fillMaxWidth().height(d.touchTarget + 16.dp).padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
     }
 }
 
 @Composable
 private fun ConversationList(list: List<Conversation>, app: CarAppEntry, driving: Boolean, onOpen: (Conversation) -> Unit) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+    val skin = LocalSpatialSkin.current
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = if (skin != null) Arrangement.spacedBy(8.dp) else Arrangement.Top,
+    ) {
         items(list, key = { it.key }) { c ->
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = LocalCarDimens.current.touchTarget).clip(RoundedCornerShape(20.dp))
-                    .clickable { onOpen(c) }.padding(horizontal = 8.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            val content: @Composable RowScope.() -> Unit = {
                 Avatar(c, app)
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(c.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(c.title, style = MaterialTheme.typography.titleMedium,
+                        color = skin?.tokens?.ink ?: Color.Unspecified,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val preview = if (driving) messageCount(c.messages.size) else c.messages.last().text
-                    Text(preview, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Text(preview, style = MaterialTheme.typography.bodyMedium,
+                        color = skin?.tokens?.inkSecondary ?: MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Spacer(Modifier.width(12.dp))
-                Text(ago(c.timeMs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(ago(c.timeMs), style = MaterialTheme.typography.bodySmall,
+                    color = skin?.tokens?.inkSecondary ?: MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (skin != null) {
+                SpatialGlassSurface(
+                    skin = skin,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = SpatialInnerShape,
+                    fill = skin.tokens.fill,
+                    onClick = { onOpen(c) },
+                    pressScale = 0.95f,
+                    drawShadow = false,
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = LocalCarDimens.current.touchTarget)
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        content = content,
+                    )
+                }
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = LocalCarDimens.current.touchTarget).clip(RoundedCornerShape(20.dp))
+                        .clickable { onOpen(c) }.padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    content = content,
+                )
             }
         }
     }
@@ -194,22 +253,48 @@ private fun ConversationList(list: List<Conversation>, app: CarAppEntry, driving
 @Composable
 private fun ConversationView(c: Conversation, driving: Boolean, onReply: () -> Unit, onMarkedRead: () -> Unit) {
     val listener = CarNotificationListener.instance
+    val skin = LocalSpatialSkin.current
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        val paneModifier = Modifier.weight(1f).fillMaxWidth()
+        val paneContent: @Composable () -> Unit = {
             if (driving) {
                 Placeholder(stringResource(R.string.msg_reading_aloud_hint, messageCount(c.messages.size)), loading = false, icon = Icons.Rounded.RecordVoiceOver)
             } else {
                 LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
                     items(c.messages) { m ->
-                        Column(Modifier.clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(16.dp)) {
+                        val bubbleModifier = if (skin != null) {
+                            Modifier.liquidGlass(skin.tokens, SpatialInnerShape, skin.map, fill = skin.tokens.chipFill, drawShadow = false)
+                                .padding(16.dp)
+                        } else {
+                            Modifier.clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(16.dp)
+                        }
+                        Column(bubbleModifier) {
                             if (m.sender.isNotEmpty() && m.sender != c.title) {
-                                Text(m.sender, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                Text(m.sender, style = MaterialTheme.typography.labelLarge,
+                                    color = skin?.tokens?.accent ?: MaterialTheme.colorScheme.primary)
                             }
-                            Text(m.text, style = MaterialTheme.typography.bodyLarge)
+                            Text(m.text, style = MaterialTheme.typography.bodyLarge,
+                                color = skin?.tokens?.ink ?: Color.Unspecified)
                         }
                     }
                 }
             }
+        }
+        if (skin != null) {
+            Box(paneModifier) {
+                Box(
+                    Modifier.matchParentSize().liquidGlass(
+                        tokens = skin.tokens,
+                        shape = SpatialOuterShape,
+                        backdrop = skin.map,
+                        fill = skin.tokens.orbiterFill,
+                        onClick = null,
+                    ),
+                )
+                Box(Modifier.fillMaxSize().padding(16.dp)) { paneContent() }
+            }
+        } else {
+            Box(paneModifier) { paneContent() }
         }
         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Pill(stringResource(R.string.msg_action_read_aloud), selected = true, icon = Icons.Rounded.RecordVoiceOver, onClick = { listener?.readAloud(c) })
@@ -222,6 +307,7 @@ private fun ConversationView(c: Conversation, driving: Boolean, onReply: () -> U
 @Composable
 private fun ReplyView(c: Conversation, onSent: (Boolean) -> Unit, onCancel: () -> Unit) {
     var draft by remember(c.key) { mutableStateOf("") }
+    val skin = LocalSpatialSkin.current
     val sink = remember(c.key) {
         object : KeyboardSink {
             override fun type(text: String) { draft += text }
@@ -235,7 +321,12 @@ private fun ReplyView(c: Conversation, onSent: (Boolean) -> Unit, onCancel: () -
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val keyH = ((maxHeight - 76.dp - 50.dp) / 4).coerceIn(34.dp, 58.dp)
-        Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+        val columnModifier = if (skin != null) {
+            Modifier.fillMaxSize().padding(horizontal = 24.dp).spatialSheet(skin)
+        } else {
+            Modifier.fillMaxSize().padding(horizontal = 24.dp)
+        }
+        Column(columnModifier) {
             CarTextField(draft, stringResource(R.string.msg_reply_hint, c.title), editing = true, onFocus = {}, onClear = { draft = "" }, leadingIcon = null)
             Spacer(Modifier.weight(1f))
             CarKeyboard(KeyboardMode.Text, sink, Icons.AutoMirrored.Rounded.Send, Modifier.padding(bottom = 8.dp), keyHeight = keyH)
@@ -247,7 +338,14 @@ private fun ReplyView(c: Conversation, onSent: (Boolean) -> Unit, onCancel: () -
 private fun Avatar(c: Conversation, app: CarAppEntry) {
     val icon = c.icon
     if (icon != null) Image(icon.asImageBitmap(), null, Modifier.size(56.dp).clip(CircleShape))
-    else Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) { AppIcon(app, 48) }
+    else if (LocalSpatialSkin.current != null) {
+        Box(
+            Modifier.size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
+            contentAlignment = Alignment.Center,
+        ) { AppIcon(app, 48) }
+    } else {
+        Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) { AppIcon(app, 48) }
+    }
 }
 
 @Composable

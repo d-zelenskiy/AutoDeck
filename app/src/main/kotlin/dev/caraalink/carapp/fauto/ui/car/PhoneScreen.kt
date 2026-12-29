@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -66,6 +67,7 @@ import dev.caraalink.R
 import dev.caraalink.carapp.fauto.car.Calls
 import dev.caraalink.carapp.fauto.host.CarRuntime
 import dev.caraalink.carapp.fauto.ui.theme.LocalCarDimens
+import dev.caraalink.ui.theme.spatial.liquidGlass
 
 /** One number to call: a recent call or a contact. */
 private class Callee(val name: String, val number: String, val detail: String, val type: Int = 0)
@@ -99,10 +101,12 @@ internal fun PhoneScreen(runtime: CarRuntime, modifier: Modifier, duskLayout: Bo
             phonePermissions = context.hasPhonePermissions()
         }
     }
+    val skin = LocalSpatialSkin.current
     if (!phonePermissions) {
         FautoPlaceholder(
             stringResource(R.string.phone_permissions_placeholder), loading = false,
-            icon = Icons.Rounded.Call, modifier = modifier.background(MaterialTheme.colorScheme.background),
+            icon = Icons.Rounded.Call,
+            modifier = if (skin != null) modifier else modifier.background(MaterialTheme.colorScheme.background),
             action = {
                 CarPill(stringResource(R.string.permission_allow_on_phone), selected = true, onClick = {
                     runCatching {
@@ -133,9 +137,10 @@ internal fun PhoneScreen(runtime: CarRuntime, modifier: Modifier, duskLayout: Bo
         }
     }
 
+    val rootModifier = if (skin != null) modifier else modifier.background(MaterialTheme.colorScheme.background)
     if (duskLayout) {
         var showKeypad by remember { mutableStateOf(false) }
-        Column(modifier.background(MaterialTheme.colorScheme.background).padding(horizontal = 24.dp, vertical = 16.dp)) {
+        Column(rootModifier.padding(horizontal = 24.dp, vertical = 16.dp)) {
             if (inCall && Calls.canEnd) InCallCard { Calls.end(context) }
             if (showKeypad && !driving) {
                 Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -162,7 +167,7 @@ internal fun PhoneScreen(runtime: CarRuntime, modifier: Modifier, duskLayout: Bo
     }
 
     val activeTab = if (driving && tab == PhoneTab.KEYPAD) PhoneTab.RECENTS else tab
-    Column(modifier.background(MaterialTheme.colorScheme.background).padding(horizontal = 24.dp)) {
+    Column(rootModifier.padding(horizontal = 24.dp)) {
         Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             PhoneTab.entries.forEach { t ->
                 if (t != PhoneTab.KEYPAD || !driving) CarPill(stringResource(t.labelRes), selected = activeTab == t, onClick = { tab = t })
@@ -211,10 +216,15 @@ private fun DuskFavoritesRow(contacts: List<Callee>?, onCall: (Callee) -> Unit) 
 /** Two calls per row, like `dusk-8in.html`'s Recents grid — reuses [CalleeRow] in pairs instead of [CalleeList]'s single column. */
 @Composable
 private fun CalleeGrid(list: List<Callee>?, empty: String, onCall: (Callee) -> Unit) {
+    val skin = LocalSpatialSkin.current
     when {
         list == null -> FautoPlaceholder(stringResource(R.string.common_loading), loading = true)
         list.isEmpty() -> FautoPlaceholder(empty, loading = false, icon = Icons.Rounded.Person)
-        else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        else -> LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(if (skin != null) 8.dp else 4.dp),
+        ) {
             items(list.chunked(2)) { pair ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     pair.forEach { c -> CalleeRow(c, Modifier.weight(1f), onCall) }
@@ -227,6 +237,24 @@ private fun CalleeGrid(list: List<Callee>?, empty: String, onCall: (Callee) -> U
 
 @Composable
 private fun InCallCard(onHangUp: () -> Unit) {
+    val skin = LocalSpatialSkin.current
+    if (skin != null) {
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = 12.dp)
+                .liquidGlass(skin.tokens, SpatialOuterShape, skin.map, fill = skin.tokens.navCardFill)
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.Call, null, tint = skin.tokens.ink)
+            Spacer(Modifier.width(14.dp))
+            Text(stringResource(R.string.phone_call_in_progress), style = MaterialTheme.typography.titleMedium, color = skin.tokens.ink, modifier = Modifier.weight(1f))
+            Box(Modifier.size(LocalCarDimens.current.touchTarget).clip(CircleShape).background(Color(0xFFD32F2F)).clickable(onClick = onHangUp),
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.CallEnd, stringResource(R.string.phone_action_hang_up), tint = Color.White)
+            }
+        }
+        return
+    }
     Row(
         Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(24.dp))
             .background(MaterialTheme.colorScheme.primaryContainer).padding(horizontal = 20.dp, vertical = 12.dp),
@@ -244,10 +272,15 @@ private fun InCallCard(onHangUp: () -> Unit) {
 
 @Composable
 private fun CalleeList(list: List<Callee>?, empty: String, onCall: (Callee) -> Unit) {
+    val skin = LocalSpatialSkin.current
     when {
         list == null -> FautoPlaceholder(stringResource(R.string.common_loading), loading = true)
         list.isEmpty() -> FautoPlaceholder(empty, loading = false, icon = Icons.Rounded.Person)
-        else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+        else -> LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 16.dp),
+            verticalArrangement = if (skin != null) Arrangement.spacedBy(8.dp) else Arrangement.Top,
+        ) {
             items(list) { c -> CalleeRow(c, Modifier.fillMaxWidth(), onCall) }
         }
     }
@@ -255,11 +288,8 @@ private fun CalleeList(list: List<Callee>?, empty: String, onCall: (Callee) -> U
 
 @Composable
 private fun CalleeRow(c: Callee, modifier: Modifier, onCall: (Callee) -> Unit) {
-    Row(
-        modifier.heightIn(min = LocalCarDimens.current.touchTarget).clip(RoundedCornerShape(20.dp))
-            .clickable { onCall(c) }.padding(horizontal = 8.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    val skin = LocalSpatialSkin.current
+    val content: @Composable RowScope.() -> Unit = {
         val icon = when (c.type) {
             CallLog.Calls.MISSED_TYPE, CallLog.Calls.REJECTED_TYPE -> Icons.AutoMirrored.Rounded.CallMissed
             CallLog.Calls.OUTGOING_TYPE -> Icons.AutoMirrored.Rounded.CallMade
@@ -273,30 +303,72 @@ private fun CalleeRow(c: Callee, modifier: Modifier, onCall: (Callee) -> Unit) {
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Text(c.name.ifBlank { c.number }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                color = if (missed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-            if (c.detail.isNotBlank()) Text(c.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                color = if (missed) MaterialTheme.colorScheme.error else (skin?.tokens?.ink ?: MaterialTheme.colorScheme.onSurface))
+            if (c.detail.isNotBlank()) Text(c.detail, style = MaterialTheme.typography.bodyMedium,
+                color = skin?.tokens?.inkSecondary ?: MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
         Icon(Icons.Rounded.Call, stringResource(R.string.common_call), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 12.dp))
+    }
+    if (skin != null) {
+        SpatialGlassSurface(
+            skin = skin,
+            modifier = modifier,
+            shape = SpatialInnerShape,
+            fill = skin.tokens.fill,
+            onClick = { onCall(c) },
+            pressScale = 0.95f,
+            drawShadow = false,
+        ) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = LocalCarDimens.current.touchTarget)
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                content = content,
+            )
+        }
+    } else {
+        Row(
+            modifier.heightIn(min = LocalCarDimens.current.touchTarget).clip(RoundedCornerShape(20.dp))
+                .clickable { onCall(c) }.padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
     }
 }
 
 @Composable
 private fun Keypad(onCall: (String) -> Unit) {
     var number by remember { mutableStateOf("") }
+    val skin = LocalSpatialSkin.current
     val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#")
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // 4 rows of keys must fit even inside the short Strada app area: shrink keys instead of
-        // clipping the bottom row.
+        // clipping the bottom row. In Spatial the glass pane adds 10 dp vertical padding, so
+        // subtract it before dividing the height (non-spatial padding is 0).
         val gap = 8.dp
-        val keyH = ((maxHeight - gap * 3) / 4).coerceIn(42.dp, 72.dp)
+        val panePadding = if (skin != null) 10.dp else 0.dp
+        val keyH = ((maxHeight - panePadding * 2 - gap * 3) / 4).coerceIn(42.dp, 72.dp)
         val compact = maxHeight < 260.dp
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(number.ifEmpty { " " }, style = MaterialTheme.typography.displaySmall, maxLines = 1)
+                Text(number.ifEmpty { " " }, style = MaterialTheme.typography.displaySmall,
+                    color = skin?.tokens?.ink ?: Color.Unspecified, maxLines = 1)
                 Spacer(Modifier.height(if (compact) 12.dp else 24.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(LocalCarDimens.current.touchTarget).clip(CircleShape).clickable { number = number.dropLast(1) }, contentAlignment = Alignment.Center) {
-                        Icon(Icons.AutoMirrored.Rounded.Backspace, stringResource(R.string.phone_keypad_delete))
+                    if (skin != null) {
+                        SpatialCircleButton(
+                            skin = skin,
+                            label = stringResource(R.string.phone_keypad_delete),
+                            onClick = { number = number.dropLast(1) },
+                            touchSize = LocalCarDimens.current.touchTarget,
+                            visualSize = 64.dp,
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.Backspace, null, tint = skin.tokens.ink)
+                        }
+                    } else {
+                        Box(Modifier.size(LocalCarDimens.current.touchTarget).clip(CircleShape).clickable { number = number.dropLast(1) }, contentAlignment = Alignment.Center) {
+                            Icon(Icons.AutoMirrored.Rounded.Backspace, stringResource(R.string.phone_keypad_delete))
+                        }
                     }
                     Box(Modifier.size(LocalCarDimens.current.touchTarget + 8.dp).clip(CircleShape).background(Color(0xFF2E7D32))
                         .clickable(enabled = number.isNotEmpty()) { onCall(number) }, contentAlignment = Alignment.Center) {
@@ -304,16 +376,56 @@ private fun Keypad(onCall: (String) -> Unit) {
                     }
                 }
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(gap)) {
+            val keysContent: @Composable () -> Unit = {
                 keys.chunked(3).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                         row.forEach { k ->
-                            Box(Modifier.weight(1f).height(keyH).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                .clickable { if (number.length < 20) number += k }, contentAlignment = Alignment.Center) {
-                                Text(k, style = MaterialTheme.typography.headlineSmall)
+                            if (skin != null) {
+                                Box(
+                                    Modifier.weight(1f).height(keyH)
+                                        .carFocusHighlight(SpatialInnerShape)
+                                        .liquidGlass(
+                                            tokens = skin.tokens,
+                                            shape = SpatialInnerShape,
+                                            backdrop = skin.map,
+                                            fill = skin.tokens.chipFill,
+                                            onClick = { if (number.length < 20) number += k },
+                                            pressScale = 0.94f,
+                                            drawShadow = false,
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(k, style = MaterialTheme.typography.headlineSmall, color = skin.tokens.ink)
+                                }
+                            } else {
+                                Box(Modifier.weight(1f).height(keyH).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .clickable { if (number.length < 20) number += k }, contentAlignment = Alignment.Center) {
+                                    Text(k, style = MaterialTheme.typography.headlineSmall)
+                                }
                             }
                         }
                     }
+                }
+            }
+            if (skin != null) {
+                Box(Modifier.weight(1f)) {
+                    Box(
+                        Modifier.matchParentSize().liquidGlass(
+                            tokens = skin.tokens,
+                            shape = SpatialOuterShape,
+                            backdrop = skin.map,
+                            fill = skin.tokens.orbiterFill,
+                            onClick = null,
+                        ),
+                    )
+                    Column(
+                        Modifier.fillMaxWidth().padding(panePadding),
+                        verticalArrangement = Arrangement.spacedBy(gap),
+                    ) { keysContent() }
+                }
+            } else {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(gap)) {
+                    keysContent()
                 }
             }
         }

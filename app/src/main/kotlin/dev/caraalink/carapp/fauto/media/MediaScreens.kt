@@ -22,8 +22,10 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -78,8 +80,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.MediaItem
 import dev.caraalink.R
+import dev.caraalink.carapp.fauto.ui.car.LocalSpatialSkin
+import dev.caraalink.carapp.fauto.ui.car.SpatialGlassSurface
+import dev.caraalink.carapp.fauto.ui.car.SpatialInnerShape
+import dev.caraalink.carapp.fauto.ui.car.SpatialOuterShape
 import dev.caraalink.carapp.fauto.ui.car.carFocusHighlight
+import dev.caraalink.carapp.fauto.ui.car.spatialPill
 import dev.caraalink.carapp.fauto.ui.theme.LocalCarDimens
+import dev.caraalink.ui.theme.spatial.liquidGlass
 
 /**
  * Full-screen UI of one media app: a top bar (back, title or tabs, search, now playing) over the
@@ -96,8 +104,10 @@ internal fun MediaAppScreen(
     LaunchedEffect(app.service) { hub.select(app) }
     val current by hub.connection.collectAsState()
     val connection = current?.takeIf { it.app.service == app.service }
+    val skin = LocalSpatialSkin.current
     if (connection == null) {
-        Placeholder(stringResource(R.string.media_connecting_to, app.label), loading = true, modifier = modifier.background(MaterialTheme.colorScheme.background))
+        val placeholderModifier = if (skin != null) modifier else modifier.background(MaterialTheme.colorScheme.background)
+        Placeholder(stringResource(R.string.media_connecting_to, app.label), loading = true, modifier = placeholderModifier)
         return
     }
     val ui = remember(connection) { hub.uiFor(connection) }
@@ -155,15 +165,18 @@ internal fun MediaAppScreen(
         source.info?.art
     }
 
-    Box(modifier.background(MaterialTheme.colorScheme.background)) {
-        AnimatedVisibility(
-            visible = backdropVisible,
-            enter = fadeIn(tween(160)),
-            exit = fadeOut(tween(120)),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            Crossfade(targetState = backdropArt, animationSpec = tween(400), label = "media-backdrop-art") { art ->
-                MediaBackdrop(art)
+    val rootModifier = if (skin != null) modifier else modifier.background(MaterialTheme.colorScheme.background)
+    Box(rootModifier) {
+        if (skin == null) {
+            AnimatedVisibility(
+                visible = backdropVisible,
+                enter = fadeIn(tween(160)),
+                exit = fadeOut(tween(120)),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                Crossfade(targetState = backdropArt, animationSpec = tween(400), label = "media-backdrop-art") { art ->
+                    MediaBackdrop(art)
+                }
             }
         }
         Column(Modifier.fillMaxSize()) {
@@ -286,14 +299,16 @@ private fun RestrictedMediaBody(
         return
     }
     val context = LocalContext.current
+    val skin = LocalSpatialSkin.current
+    val baseModifier = if (skin != null) modifier else modifier.background(MaterialTheme.colorScheme.background)
     Column(
-        modifier.background(MaterialTheme.colorScheme.background).padding(32.dp),
+        baseModifier.padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
         AppBadge(app, 72)
         Spacer(Modifier.height(20.dp))
-        Text(error.message, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+        Text(error.message, style = MaterialTheme.typography.titleLarge, color = skin?.tokens?.ink ?: Color.Unspecified, textAlign = TextAlign.Center)
         Spacer(Modifier.height(12.dp))
         Text(
             stringResource(R.string.media_restricted_hint),
@@ -337,10 +352,8 @@ private fun TopBar(
     // variant there too (and omits the browse button / now-playing chip).
     val restrictedFallback = (status as? MediaConnection.Status.Failed)?.error?.restricted == true
     val playerView = ui.view == MediaView.NOW_PLAYING || restrictedFallback
-    Row(
-        Modifier.fillMaxWidth().height(d.touchTarget + 16.dp).padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    val skin = LocalSpatialSkin.current
+    val content: @Composable RowScope.() -> Unit = {
         // Always give a visible exit: back to the previous media view, queue to the player, or
         // out to the dashboard from the root/restricted player.
         CircleButton(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.common_back), onClick = onBack)
@@ -383,6 +396,27 @@ private fun TopBar(
             }
         }
     }
+    if (skin != null) {
+        // Floating glass capsule: 84 dp tall inside the 92 dp top-bar slot, inset 12 dp sides / 8 dp top.
+        Box(
+            Modifier.fillMaxWidth().height(d.touchTarget + 16.dp)
+                .padding(start = 12.dp, end = 12.dp, top = 8.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().height(84.dp)
+                    .liquidGlass(skin.tokens, SpatialOuterShape, skin.map, fill = skin.tokens.fill, drawShadow = false)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                content = content,
+            )
+        }
+    } else {
+        Row(
+            Modifier.fillMaxWidth().height(d.touchTarget + 16.dp).padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
+    }
 }
 
 @Composable
@@ -416,6 +450,21 @@ internal fun AppBadge(app: MediaApp, sizeDp: Int, ring: Boolean = false) {
 @Composable
 private fun NowPlayingChip(source: SourceState, onClick: () -> Unit) {
     val info = source.info ?: return
+    val skin = LocalSpatialSkin.current
+    if (skin != null) {
+        Row(
+            Modifier.height(64.dp).spatialPill(skin, selected = false, onClick = onClick).padding(start = 8.dp, end = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ArtBox(info.art, Icons.Rounded.MusicNote, Modifier.size(48.dp), CircleShape)
+            Spacer(Modifier.width(12.dp))
+            Icon(
+                if (info.playing) Icons.Rounded.GraphicEq else Icons.Rounded.PlayArrow, stringResource(R.string.media_now_playing_label),
+                tint = skin.tokens.ink, modifier = Modifier.size(32.dp),
+            )
+        }
+        return
+    }
     Row(
         Modifier.height(64.dp).clip(RoundedCornerShape(32.dp)).background(MaterialTheme.colorScheme.secondaryContainer)
             .carFocusHighlight(RoundedCornerShape(32.dp)).clickable(onClick = onClick).padding(start = 8.dp, end = 20.dp),
@@ -526,11 +575,8 @@ private fun placeholderFor(item: MediaItem) = when {
 private fun ItemRow(hub: DefaultMediaHub, item: MediaItem, style: ContentStyle, onClick: () -> Unit) {
     val md = item.mediaMetadata
     val art = rememberArt(hub.art, md.artworkUri, md.artworkData, hub.connection.value?.packageName, 192)
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = LocalCarDimens.current.touchTarget).clip(RoundedCornerShape(20.dp))
-            .carFocusHighlight(RoundedCornerShape(20.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    val skin = LocalSpatialSkin.current
+    val content: @Composable RowScope.() -> Unit = {
         if (style.isCategory) {
             // category icons are monochrome glyphs: tint them instead of framing them like art
             val tint = MaterialTheme.colorScheme.primary
@@ -559,41 +605,106 @@ private fun ItemRow(hub: DefaultMediaHub, item: MediaItem, style: ContentStyle, 
             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(36.dp))
         }
     }
+    if (skin != null) {
+        SpatialGlassSurface(
+            skin = skin,
+            modifier = Modifier.fillMaxWidth(),
+            shape = SpatialInnerShape,
+            fill = skin.tokens.fill,
+            onClick = onClick,
+            pressScale = 0.95f,
+            drawShadow = false,
+        ) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = LocalCarDimens.current.touchTarget)
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                content = content,
+            )
+        }
+    } else {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = LocalCarDimens.current.touchTarget).clip(RoundedCornerShape(20.dp))
+                .carFocusHighlight(RoundedCornerShape(20.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
+    }
 }
 
 @Composable
 private fun Tile(hub: DefaultMediaHub, item: MediaItem, style: ContentStyle, onClick: () -> Unit) {
     val md = item.mediaMetadata
     val art = rememberArt(hub.art, md.artworkUri, md.artworkData, hub.connection.value?.packageName, 384)
+    val skin = LocalSpatialSkin.current
     if (style.isCategory) {
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
-                .carFocusHighlight(RoundedCornerShape(24.dp)).clickable(onClick = onClick).padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
+        val categoryContent: @Composable ColumnScope.() -> Unit = {
             val tint = MaterialTheme.colorScheme.primary
             if (art != null) Icon(art.asImageBitmap(), null, tint = tint, modifier = Modifier.size(48.dp))
             else Icon(Icons.Rounded.Folder, null, tint = tint, modifier = Modifier.size(48.dp))
             Spacer(Modifier.height(10.dp))
-            Text(item.titleText, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(item.titleText, style = MaterialTheme.typography.labelLarge,
+                color = skin?.tokens?.ink ?: Color.Unspecified, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (skin != null) {
+            SpatialGlassSurface(
+                skin = skin,
+                modifier = Modifier.fillMaxWidth(),
+                shape = SpatialInnerShape,
+                fill = skin.tokens.chipFill,
+                onClick = onClick,
+                pressScale = 0.95f,
+                drawShadow = false,
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    content = categoryContent,
+                )
+            }
+        } else {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
+                    .carFocusHighlight(RoundedCornerShape(24.dp)).clickable(onClick = onClick).padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                content = categoryContent,
+            )
         }
         return
     }
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
-            .carFocusHighlight(RoundedCornerShape(20.dp)).clickable(onClick = onClick).padding(bottom = 8.dp),
-    ) {
-        ArtBox(art, placeholderFor(item), Modifier.fillMaxWidth().aspectRatio(1f), RoundedCornerShape(20.dp))
+    val tileContent: @Composable ColumnScope.() -> Unit = {
+        ArtBox(art, placeholderFor(item), Modifier.fillMaxWidth().aspectRatio(1f), if (skin != null) SpatialInnerShape else RoundedCornerShape(20.dp))
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
             if (item.isExplicit) ExplicitBadge()
-            Text(item.titleText, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(item.titleText, style = MaterialTheme.typography.labelLarge,
+                color = skin?.tokens?.ink ?: Color.Unspecified, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         val sub = item.subtitleText
         if (sub.isNotEmpty()) {
-            Text(sub, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Text(sub, style = MaterialTheme.typography.labelMedium,
+                color = skin?.tokens?.inkSecondary ?: MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
         }
+    }
+    if (skin != null) {
+        SpatialGlassSurface(
+            skin = skin,
+            modifier = Modifier.fillMaxWidth(),
+            shape = SpatialInnerShape,
+            fill = skin.tokens.chipFill,
+            onClick = onClick,
+            pressScale = 0.95f,
+            drawShadow = false,
+        ) {
+            Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), content = tileContent)
+        }
+    } else {
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                .carFocusHighlight(RoundedCornerShape(20.dp)).clickable(onClick = onClick).padding(bottom = 8.dp),
+            content = tileContent,
+        )
     }
 }
 

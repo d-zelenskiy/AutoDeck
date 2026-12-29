@@ -30,7 +30,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.caraalink.R
+import dev.caraalink.carapp.fauto.ui.car.LocalSpatialSkin
 import dev.caraalink.carapp.fauto.ui.car.carFocusHighlight
+import dev.caraalink.carapp.fauto.ui.car.spatialSheet
 
 /**
  * Search entry. The car screen is a virtual display where the phone's IME does not appear, so
@@ -42,13 +44,22 @@ internal fun SearchView(ui: MediaUi, driving: Boolean) {
         Placeholder(stringResource(R.string.search_parked_only), loading = false, icon = Icons.Rounded.Search)
         return
     }
+    val skin = LocalSpatialSkin.current
+    val keyboardModifier = if (skin != null) {
+        // Outer 4 + sheet 4 vertical top/bottom = the same 16 dp total as the non-spatial inset,
+        // keeping 5 weighted key rows at >=48 dp on 800x480-class content heights.
+        Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 4.dp)
+            .spatialSheet(skin).padding(horizontal = 12.dp, vertical = 4.dp)
+    } else {
+        Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)
+    }
     CarKeyboard(
         onText = { ui.query += it },
         onBackspace = { ui.query = ui.query.dropLast(1) },
         onClear = { ui.query = "" },
         onSearch = { ui.search(ui.query) },
         searchEnabled = ui.query.isNotBlank(),
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = keyboardModifier,
     )
 }
 

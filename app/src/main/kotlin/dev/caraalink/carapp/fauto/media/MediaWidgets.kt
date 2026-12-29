@@ -44,8 +44,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.caraalink.R
+import dev.caraalink.carapp.fauto.ui.car.LocalSpatialSkin
+import dev.caraalink.carapp.fauto.ui.car.SpatialCircleButton
+import dev.caraalink.carapp.fauto.ui.car.SpatialOuterShape
 import dev.caraalink.carapp.fauto.ui.car.carFocusHighlight
+import dev.caraalink.carapp.fauto.ui.car.spatialPill
+import dev.caraalink.carapp.fauto.ui.car.spatialPillColors
 import dev.caraalink.carapp.fauto.ui.theme.LocalCarDimens
+import dev.caraalink.ui.theme.spatial.liquidGlass
 
 /** Artwork for a browse item, loaded off the main thread; null until (or unless) it loads. */
 @Composable
@@ -88,6 +94,20 @@ internal fun CircleButton(
     enabled: Boolean = true,
     size: Dp = LocalCarDimens.current.touchTarget,
 ) {
+    val skin = LocalSpatialSkin.current
+    if (skin != null && !filled) {
+        SpatialCircleButton(
+            skin = skin,
+            label = label,
+            onClick = onClick,
+            enabled = enabled,
+            touchSize = size,
+            visualSize = 64.dp,
+        ) {
+            Icon(icon, null, tint = skin.tokens.ink, modifier = Modifier.size(size * 0.47f))
+        }
+        return
+    }
     val bg = if (filled) MaterialTheme.colorScheme.primary else Color.Transparent
     val fg = if (filled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
     Box(
@@ -102,6 +122,21 @@ internal fun CircleButton(
 /** A pill with an optional icon: tabs, "Retry", error actions. */
 @Composable
 internal fun Pill(text: String, selected: Boolean, onClick: () -> Unit, icon: ImageVector? = null) {
+    val skin = LocalSpatialSkin.current
+    if (skin != null) {
+        val fg = spatialPillColors(skin, selected).second
+        Row(
+            Modifier.height(56.dp).spatialPill(skin, selected = selected, onClick = onClick).padding(horizontal = 22.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (icon != null) {
+                Icon(icon, null, tint = fg, modifier = Modifier.size(28.dp))
+                Spacer(Modifier.width(10.dp))
+            }
+            Text(text, style = MaterialTheme.typography.labelLarge, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        return
+    }
     val bg = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
     val fg = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
     Row(
@@ -120,6 +155,31 @@ internal fun Pill(text: String, selected: Boolean, onClick: () -> Unit, icon: Im
 /** An error the app reported, with its fix-it action and/or a retry. */
 @Composable
 internal fun ErrorCard(error: MediaError, modifier: Modifier = Modifier, onRetry: (() -> Unit)? = null) {
+    val skin = LocalSpatialSkin.current
+    if (skin != null) {
+        Row(
+            modifier.liquidGlass(
+                tokens = skin.tokens,
+                shape = SpatialOuterShape,
+                backdrop = skin.map,
+                fill = skin.tokens.navCardFill,
+            ).padding(20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.ErrorOutline, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(40.dp))
+            Spacer(Modifier.width(16.dp))
+            Text(error.message, style = MaterialTheme.typography.titleMedium, color = skin.tokens.ink, modifier = Modifier.weight(1f), maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (error.action != null) {
+                Spacer(Modifier.width(12.dp))
+                Pill(error.actionLabel ?: stringResource(R.string.media_error_fix), selected = true, onClick = { sendAction(error.action) })
+            }
+            if (onRetry != null) {
+                Spacer(Modifier.width(12.dp))
+                Pill(stringResource(R.string.media_action_retry), selected = error.action == null, onClick = onRetry)
+            }
+        }
+        return
+    }
     val r = LocalCarDimens.current.cardRadius
     Row(
         modifier.clip(RoundedCornerShape(r)).background(MaterialTheme.colorScheme.surfaceContainerHighest).padding(20.dp),
