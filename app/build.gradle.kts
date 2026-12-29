@@ -146,6 +146,12 @@ dependencies {
         exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
         exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-common")
     }
+    // Public support MediaBrowserCompat for legacy media search: Android Auto-compatible
+    // android.support.v4.media class names for Binder Parcelables (not media3's repackaged legacy classes).
+    implementation("androidx.media:media:1.7.0") {
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-common")
+    }
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")

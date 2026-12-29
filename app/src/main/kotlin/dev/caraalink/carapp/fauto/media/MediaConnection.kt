@@ -1,6 +1,5 @@
 package dev.caraalink.carapp.fauto.media
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.media.AudioManager
@@ -28,7 +27,7 @@ import androidx.media3.session.MediaLibraryService.LibraryParams
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionError
 import androidx.media3.session.SessionToken
-import androidx.media3.session.legacy.MediaBrowserCompat as LegacyBrowser
+import android.support.v4.media.MediaBrowserCompat as LegacyBrowser
 import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CoroutineScope
@@ -64,14 +63,14 @@ import dev.caraalink.R
  *
  * Legacy apps also get a framework [FwBrowser] next to it, for what media3 cannot do the way
  * Android Auto does: ask for the root with Android Auto's hints, and play with playFromMediaId.
- * Legacy search uses a direct support [LegacyBrowser] connection (like Android Auto), not media3's
- * fragile two-phase legacy search bridge.
+ * Legacy search uses a direct public support [LegacyBrowser] connection (like Android Auto), not
+ * media3's fragile two-phase legacy search bridge or its repackaged legacy classes: the support
+ * class names (`android.support.v4.media.*`) are the Parcelable names target apps can unmarshal.
  *
  * It reconnects when the app's process dies, exposes the library root and paged browse/search,
  * and is a [PlaybackSource] for the now-playing view.
  */
 @OptIn(UnstableApi::class)
-@SuppressLint("RestrictedApi") // media3 bundles the repackaged @RestrictTo(LIBRARY) MediaBrowserCompat for legacy apps
 internal class MediaConnection(
     private val context: Context,
     parent: CoroutineScope,
@@ -118,8 +117,10 @@ internal class MediaConnection(
 
     /**
      * Direct support-browser connection for Android Auto-style legacy search (lazy).
-     * Uses media3's bundled repackaged support MediaBrowserCompat (`@RestrictTo(LIBRARY)`,
-     * suppressed at class level) because it is already bundled and matches LegacyConversions.
+     * Uses the public `androidx.media` support [LegacyBrowser] (classic `android.support.v4.media`
+     * package): its Binder `SearchResultReceiver` Parcelable class name matches what legacy media
+     * apps (and Android Auto) expect, unlike media3's repackaged `androidx.media3.session.legacy`
+     * classes that target apps cannot unmarshal.
      */
     private var searchBrowser: LegacyBrowser? = null
     private var legacyConnectCont: CancellableContinuation<Boolean>? = null

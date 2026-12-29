@@ -158,133 +158,188 @@ internal fun NowPlayingView(
             val cs = MaterialTheme.colorScheme
             val night = cs.background.luminance() < 0.5f
             val glassFill = if (night) cs.surfaceContainer.copy(alpha = 0.58f) else cs.surfaceContainerLowest.copy(alpha = 0.80f)
-            val MinInfoW = 320.dp
-            val ArtGap = 20.dp
-            val MinArt = 180.dp
-            val errorExtra = if (state.error != null) 64.dp else 0.dp
-
-            val sideRoomy = boundsH >= 360.dp
-            val sideOuterH = if (sideRoomy) 24.dp else 16.dp
-            val sideOuterV = 12.dp
-            val sideAvailW = (boundsW - sideOuterH * 2).coerceAtLeast(0.dp)
-            val sideAvailH = (boundsH - sideOuterV * 2).coerceAtLeast(0.dp)
-            val sideFooterVisible = boundsH >= 380.dp
-            val sideFooterReserve = if (sideFooterVisible) 40.dp else 0.dp
-            val sideInfoAvailH = (sideAvailH - sideFooterReserve).coerceAtLeast(0.dp)
-            val sideCandidateArt = minOf(sideAvailH, 300.dp, (sideAvailW - ArtGap - MinInfoW).coerceAtLeast(0.dp))
-            val sideInfoWidth = (sideAvailW - sideCandidateArt - ArtGap).coerceAtLeast(0.dp)
-            val sideWidthOk = sideAvailW >= 640.dp && sideAvailH >= 280.dp &&
-                sideCandidateArt >= MinArt && sideInfoWidth >= 460.dp
-            val sideFullInfo = boundsH >= 360.dp && sideInfoWidth >= 470.dp &&
-                sideInfoAvailH >= (356.dp + errorExtra) &&
-                (sideInfoWidth - 40.dp - headerEndInset) >= 380.dp
-            val sideBySide = sideWidthOk && sideInfoAvailH >= (236.dp + errorExtra)
-            val stackArt = minOf(boundsW - 32.dp, boundsH - 308.dp - errorExtra, 280.dp)
-            val stackedLargeArt = !sideBySide && boundsH >= 520.dp && boundsW >= 300.dp && stackArt >= MinArt
-
+            val error = state.error
+            val hasHeaderAction = PlayerActions.chips(state.actions).isNotEmpty() || state.queue.isNotEmpty()
+            val fontScale = LocalDensity.current.fontScale
+            val layout = nowPlayingLayout(
+                boundsW = boundsW.value,
+                boundsH = boundsH.value,
+                endInset = headerEndInset.value,
+                hasDuration = info.durationMs > 0L,
+                hasArtist = info.artist.isNotEmpty(),
+                hasError = error != null,
+                hasErrorAction = error?.action != null,
+                errorLines = if (error != null) {
+                    estimateErrorLines(error.message, error.action != null)
+                } else {
+                    1
+                },
+                hasHeaderAction = hasHeaderAction,
+                fontScale = fontScale,
+            )
             Box(Modifier.fillMaxSize()) {
-                if (sideBySide) {
-                    val sideArt = sideCandidateArt
-                    val compactInfo = !sideFullInfo
-                    val footerVisible = sideFooterVisible
-                    val infoPad = if (compactInfo) 16.dp else 20.dp
-                    // When the shared media bar is hidden in a window, reserve the floating
-                    // window-menu end inset inside the info pane so no title/action sits under it.
-                    val infoInnerW = (sideInfoWidth - infoPad * 2 - headerEndInset).coerceAtLeast(0.dp)
-                    val transport = if (compactInfo) {
-                        compactTransportSizes(infoInnerW)
-                    } else {
-                        TransportSizes(secondary = 76.dp, play = 96.dp, gap = 12.dp)
+                when (layout.mode) {
+                    NowPlayingMode.SIDE_BY_SIDE -> {
+                        val compactInfo = !layout.fullInfo
+                        val footerVisible = layout.footerVisible
+                        val infoPadH = layout.cardPadH.dp
+                        val infoPadV = layout.cardPadV.dp
+                        val transport = TransportSizes(
+                            secondary = layout.transportSecondary.dp,
+                            play = layout.transportPlay.dp,
+                            gap = layout.transportGap.dp,
+                        )
+                        Column(
+                            Modifier.fillMaxSize().padding(horizontal = layout.outerH.dp, vertical = layout.outerV.dp),
+                        ) {
+                            Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                NowPlayingArtwork(
+                                    info.art,
+                                    radius = if (compactInfo) 20.dp else 26.dp,
+                                    skin = skin,
+                                    modifier = Modifier.size(layout.art.dp),
+                                )
+                                Spacer(Modifier.width(layout.artGap.dp))
+                                InfoPane(
+                                    skin = skin,
+                                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                                    contentModifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(
+                                        start = infoPadH,
+                                        top = infoPadV,
+                                        end = infoPadH + headerEndInset,
+                                        bottom = infoPadV,
+                                    ),
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    state.error?.let { ErrorCard(it, Modifier.fillMaxWidth()); Spacer(Modifier.height(if (compactInfo) 6.dp else 10.dp)) }
+                                    if (!compactInfo) {
+                                        TrackHeader(info, app, compact = false)
+                                        Spacer(Modifier.height(4.dp))
+                                    }
+                                    TrackTitle(info, compact = compactInfo)
+                                    ArtistLine(info, compact = compactInfo)
+                                    Spacer(Modifier.height(if (compactInfo) 6.dp else 10.dp))
+                                    PlayerSeekBar(info, state.canSeek, source::seekTo, compact = compactInfo, timesBelow = layout.seekBelow)
+                                    Spacer(Modifier.height(if (compactInfo) 8.dp else 10.dp))
+                                    PlayerActionsRow(
+                                        hub, source, state, setView, compact = compactInfo, glassFill = glassFill,
+                                        onShowOverflow = { overflowToShow = it; overflowQueue = false },
+                                        transportPlaySize = transport.play,
+                                        transportSecondarySize = transport.secondary,
+                                        transportGap = transport.gap,
+                                    )
+                                }
+                            }
+                            if (footerVisible) PlayerFooter(info, source, app, state.queue.size)
+                        }
                     }
-                    Column(Modifier.fillMaxSize().padding(horizontal = sideOuterH, vertical = sideOuterV)) {
-                        Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    NowPlayingMode.STACK_HERO -> {
+                        val chips = PlayerActions.chips(state.actions)
+                        val hasQueue = state.queue.isNotEmpty()
+                        val endButton = playerHeaderButton(
+                            chips = chips,
+                            hasQueue = hasQueue,
+                            skin = skin,
+                            glassFill = glassFill,
+                            onShowOverflow = { overflowChips, queue ->
+                                overflowQueue = queue
+                                overflowToShow = overflowChips
+                            },
+                            onOpenQueue = { setView(MediaView.QUEUE) },
+                        )
+                        Column(
+                            Modifier.fillMaxSize().padding(horizontal = layout.outerH.dp, vertical = layout.outerV.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
                             NowPlayingArtwork(
                                 info.art,
-                                radius = if (compactInfo) 20.dp else 26.dp,
+                                radius = 26.dp,
                                 skin = skin,
-                                modifier = Modifier.size(sideArt),
+                                modifier = Modifier.size(layout.art.dp),
                             )
-                            Spacer(Modifier.width(ArtGap))
+                            Spacer(Modifier.height(layout.artGap.dp))
                             InfoPane(
                                 skin = skin,
-                                modifier = Modifier.weight(1f).fillMaxHeight(),
-                                contentModifier = Modifier.fillMaxSize(),
+                                modifier = Modifier.fillMaxWidth(),
+                                contentModifier = Modifier.fillMaxWidth(),
                                 contentPadding = PaddingValues(
-                                    start = infoPad,
-                                    top = infoPad,
-                                    end = infoPad + headerEndInset,
-                                    bottom = infoPad,
+                                    start = layout.cardPadH.dp,
+                                    top = layout.cardPadV.dp,
+                                    end = layout.cardPadH.dp,
+                                    bottom = layout.cardPadV.dp,
                                 ),
-                                verticalArrangement = Arrangement.Center,
                             ) {
-                                state.error?.let { ErrorCard(it, Modifier.fillMaxWidth()); Spacer(Modifier.height(if (compactInfo) 6.dp else 10.dp)) }
-                                if (!compactInfo) {
-                                    TrackHeader(info, app, compact = false)
-                                    Spacer(Modifier.height(4.dp))
+                                state.error?.let { ErrorCard(it, Modifier.fillMaxWidth()); Spacer(Modifier.height(6.dp)) }
+                                Row(
+                                    Modifier.fillMaxWidth().padding(end = if (endButton != null) headerEndInset else 0.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(
+                                        Modifier.weight(1f).then(
+                                            if (endButton == null) Modifier.padding(end = headerEndInset) else Modifier,
+                                        ),
+                                    ) {
+                                        if (layout.eyebrow) {
+                                            TrackHeader(info, app, compact = false)
+                                            Spacer(Modifier.height(4.dp))
+                                        }
+                                        Text(
+                                            info.title,
+                                            style = MaterialTheme.typography.headlineMedium.copy(
+                                                fontSize = layout.titleSizeSp.sp,
+                                                lineHeight = layout.titleLineHeightSp.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            ),
+                                            maxLines = layout.titleLines,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (info.artist.isNotEmpty()) {
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                info.artist,
+                                                style = MaterialTheme.typography.bodyMedium.copy(
+                                                    fontSize = layout.artistSizeSp.sp,
+                                                    lineHeight = layout.artistLineHeightSp.sp,
+                                                ),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                    if (endButton != null) {
+                                        Spacer(Modifier.width(8.dp))
+                                        endButton()
+                                    }
                                 }
-                                TrackTitle(info, compact = compactInfo)
-                                ArtistLine(info, compact = compactInfo)
-                                Spacer(Modifier.height(if (compactInfo) 6.dp else 10.dp))
-                                PlayerSeekBar(info, state.canSeek, source::seekTo, compact = compactInfo, timesBelow = !compactInfo)
-                                Spacer(Modifier.height(if (compactInfo) 8.dp else 10.dp))
-                                PlayerActionsRow(
-                                    hub, source, state, setView, compact = compactInfo, glassFill = glassFill,
-                                    onShowOverflow = { overflowToShow = it; overflowQueue = false },
-                                    transportPlaySize = transport.play,
-                                    transportSecondarySize = transport.secondary,
-                                    transportGap = transport.gap,
-                                )
+                                if (layout.showSeek && info.durationMs > 0L) {
+                                    Spacer(Modifier.height(if (layout.tier == NowPlayingTier.A) 8.dp else 6.dp))
+                                    PlayerSeekBar(info, state.canSeek, source::seekTo, compact = false, timesBelow = layout.seekBelow)
+                                    Spacer(Modifier.height(if (layout.tier == NowPlayingTier.A) 10.dp else 8.dp))
+                                }
+                                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    TransportCluster(
+                                        source = source,
+                                        state = state,
+                                        playSize = layout.transportPlay.dp,
+                                        secondarySize = layout.transportSecondary.dp,
+                                        gap = layout.transportGap.dp,
+                                    )
+                                }
                             }
                         }
-                        if (footerVisible) PlayerFooter(info, source, app, state.queue.size)
                     }
-                } else if (stackedLargeArt) {
-                    val footerVisible = boundsH >= 680.dp
-                    val footerReserve = if (footerVisible) 48.dp else 0.dp
-                    val infoPaneHeight = (boundsH - 24.dp - stackArt - 16.dp - footerReserve).coerceAtLeast(0.dp)
-                    val innerW = (boundsW - 64.dp - headerEndInset).coerceAtLeast(0.dp)
-                    val innerH = (infoPaneHeight - 32.dp).coerceAtLeast(0.dp)
-                    val fullInfo = footerVisible && innerW >= 424.dp && innerH >= (316.dp + errorExtra)
-                    val transport = if (fullInfo) {
-                        TransportSizes(secondary = 76.dp, play = 96.dp, gap = 12.dp)
-                    } else {
-                        compactTransportSizes(innerW)
-                    }
-                    Column(
-                        Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        NowPlayingArtwork(info.art, radius = 28.dp, skin = skin, modifier = Modifier.size(stackArt))
-                        Spacer(Modifier.height(16.dp))
-                        InfoPane(
-                            skin = skin,
-                            modifier = Modifier.fillMaxWidth(),
-                            contentModifier = Modifier.fillMaxWidth(),
-                            contentPadding = PaddingValues(
-                                start = 16.dp,
-                                top = 16.dp,
-                                end = 16.dp + headerEndInset,
-                                bottom = 16.dp,
-                            ),
-                        ) {
-                            if (fullInfo) {
-                                state.error?.let { ErrorCard(it, Modifier.fillMaxWidth()); Spacer(Modifier.height(10.dp)) }
-                                TrackHeader(info, app, compact = false)
-                                Spacer(Modifier.height(4.dp))
-                                TrackTitle(info, compact = false)
-                                ArtistLine(info, compact = false)
-                                Spacer(Modifier.height(10.dp))
-                                PlayerSeekBar(info, state.canSeek, source::seekTo, compact = false, timesBelow = true)
-                                Spacer(Modifier.height(10.dp))
-                                PlayerActionsRow(
-                                    hub, source, state, setView, compact = false, glassFill = glassFill,
-                                    onShowOverflow = { overflowToShow = it; overflowQueue = false },
-                                    transportPlaySize = transport.play,
-                                    transportSecondarySize = transport.secondary,
-                                    transportGap = transport.gap,
-                                )
-                            } else {
+                    NowPlayingMode.COMPACT -> {
+                        Box(Modifier.fillMaxSize().padding(horizontal = layout.outerH.dp, vertical = layout.outerV.dp)) {
+                            InfoPane(
+                                skin = skin,
+                                modifier = Modifier.fillMaxSize(),
+                                contentModifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(horizontal = layout.cardPadH.dp, vertical = layout.cardPadV.dp),
+                                verticalArrangement = Arrangement.Center,
+                            ) {
                                 CompactControls(
                                     info = info,
                                     hub = hub,
@@ -293,8 +348,8 @@ internal fun NowPlayingView(
                                     setView = setView,
                                     skin = skin,
                                     glassFill = glassFill,
-                                    innerWidth = innerW,
-                                    innerHeight = innerH,
+                                    layout = layout,
+                                    headerEndInset = headerEndInset,
                                     onShowOverflow = { chips, queue ->
                                         overflowQueue = queue
                                         overflowToShow = chips
@@ -302,44 +357,6 @@ internal fun NowPlayingView(
                                     onOpenQueue = { setView(MediaView.QUEUE) },
                                 )
                             }
-                        }
-                        if (footerVisible) {
-                            Spacer(Modifier.height(8.dp))
-                            PlayerFooter(info, source, app, state.queue.size)
-                        }
-                    }
-                } else {
-                    val outerH = 8.dp
-                    val outerV = 8.dp
-                    val infoPadH = 12.dp
-                    val infoPadV = 10.dp
-                    val innerW = (boundsW - outerH * 2 - infoPadH * 2).coerceAtLeast(0.dp)
-                    val innerH = (boundsH - outerV * 2 - infoPadV * 2).coerceAtLeast(0.dp)
-                    Box(Modifier.fillMaxSize().padding(horizontal = outerH, vertical = outerV)) {
-                        InfoPane(
-                            skin = skin,
-                            modifier = Modifier.fillMaxSize(),
-                            contentModifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(horizontal = infoPadH, vertical = infoPadV),
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            CompactControls(
-                                info = info,
-                                hub = hub,
-                                source = source,
-                                state = state,
-                                setView = setView,
-                                skin = skin,
-                                glassFill = glassFill,
-                                innerWidth = innerW,
-                                innerHeight = innerH,
-                                headerEndInset = headerEndInset,
-                                onShowOverflow = { chips, queue ->
-                                    overflowQueue = queue
-                                    overflowToShow = chips
-                                },
-                                onOpenQueue = { setView(MediaView.QUEUE) },
-                            )
                         }
                     }
                 }
@@ -359,15 +376,6 @@ internal fun NowPlayingView(
 
 private data class TransportSizes(val secondary: Dp, val play: Dp, val gap: Dp)
 
-private fun compactTransportSizes(innerWidth: Dp): TransportSizes = when {
-    innerWidth >= 260.dp -> TransportSizes(secondary = 76.dp, play = 84.dp, gap = 12.dp)
-    innerWidth >= 240.dp -> TransportSizes(secondary = 72.dp, play = 80.dp, gap = 8.dp)
-    innerWidth >= 216.dp -> TransportSizes(secondary = 64.dp, play = 72.dp, gap = 8.dp)
-    innerWidth >= 184.dp -> TransportSizes(secondary = 56.dp, play = 64.dp, gap = 4.dp)
-    innerWidth >= 160.dp -> TransportSizes(secondary = 48.dp, play = 56.dp, gap = 4.dp)
-    else -> TransportSizes(secondary = 48.dp, play = 48.dp, gap = 0.dp)
-}
-
 @Composable
 private fun CompactControls(
     info: PlaybackInfo,
@@ -377,107 +385,112 @@ private fun CompactControls(
     setView: (MediaView) -> Unit,
     skin: SpatialSkin?,
     glassFill: Color,
-    innerWidth: Dp,
-    innerHeight: Dp,
+    layout: NowPlayingLayout,
+    headerEndInset: Dp,
     onShowOverflow: (List<PlayerActions.Chip>, Boolean) -> Unit,
     onOpenQueue: () -> Unit,
-    headerEndInset: Dp = 0.dp,
 ) {
     val chips = PlayerActions.chips(state.actions)
     val hasQueue = state.queue.isNotEmpty()
-    val hasActions = chips.isNotEmpty()
-    val hasHeaderButton = hasQueue || hasActions
-    val headerButton: (@Composable () -> Unit)? = if (hasHeaderButton) {
-        {
-            CompactHeaderButton(
-                icon = if (hasActions) Icons.Rounded.MoreHoriz else Icons.AutoMirrored.Rounded.QueueMusic,
-                label = if (hasActions) stringResource(R.string.player_actions_more) else stringResource(R.string.media_queue_title),
-                skin = skin,
-                glassFill = glassFill,
-                onClick = {
-                    if (hasActions) onShowOverflow(chips, hasQueue) else onOpenQueue()
-                },
-            )
-        }
-    } else {
-        null
-    }
+    val headerButton = playerHeaderButton(
+        chips = chips,
+        hasQueue = hasQueue,
+        skin = skin,
+        glassFill = glassFill,
+        onShowOverflow = onShowOverflow,
+        onOpenQueue = onOpenQueue,
+    )
     state.error?.let { ErrorCard(it, Modifier.fillMaxWidth()); Spacer(Modifier.height(6.dp)) }
     CompactTrackHeader(
         info = info,
         skin = skin,
-        innerWidth = innerWidth,
-        innerHeight = innerHeight,
+        layout = layout,
         endButton = headerButton,
         endInset = headerEndInset,
     )
-    if (info.durationMs > 0L) {
+    if (layout.showSeek) {
         Spacer(Modifier.height(8.dp))
         PlayerSeekBar(info, state.canSeek, source::seekTo, compact = true, timesBelow = false)
     }
     Spacer(Modifier.height(8.dp))
-    val transport = compactTransportSizes(innerWidth)
     PlayerActionsRow(
         hub, source, state, setView, compact = true, glassFill = glassFill,
         onShowOverflow = { onShowOverflow(it, false) },
         compactStacked = true,
-        transportPlaySize = transport.play,
-        transportSecondarySize = transport.secondary,
-        transportGap = transport.gap,
+        transportPlaySize = layout.transportPlay.dp,
+        transportSecondarySize = layout.transportSecondary.dp,
+        transportGap = layout.transportGap.dp,
     )
 }
 
+/** Shared end-of-header action: More when there are chips, else Queue, else none. */
+@Composable
+private fun playerHeaderButton(
+    chips: List<PlayerActions.Chip>,
+    hasQueue: Boolean,
+    skin: SpatialSkin?,
+    glassFill: Color,
+    onShowOverflow: (List<PlayerActions.Chip>, Boolean) -> Unit,
+    onOpenQueue: () -> Unit,
+): (@Composable () -> Unit)? {
+    val hasActions = chips.isNotEmpty()
+    if (!hasActions && !hasQueue) return null
+    val icon = if (hasActions) Icons.Rounded.MoreHoriz else Icons.AutoMirrored.Rounded.QueueMusic
+    val label = if (hasActions) stringResource(R.string.player_actions_more) else stringResource(R.string.media_queue_title)
+    return {
+        CompactHeaderButton(
+            icon = icon,
+            label = label,
+            skin = skin,
+            glassFill = glassFill,
+            onClick = {
+                if (hasActions) onShowOverflow(chips, hasQueue) else onOpenQueue()
+            },
+        )
+    }
+}
+
 /**
- * Compact split-window header: optional mini artwork, one-line title/artist sized by inner width
+ * Compact split-window header: optional mini artwork, one-line title/artist sized by layout
  * and an optional 48 dp More/Queue button. No eyebrow/equalizer in compact mode.
  */
 @Composable
 private fun CompactTrackHeader(
     info: PlaybackInfo,
     skin: SpatialSkin?,
-    innerWidth: Dp,
-    innerHeight: Dp,
+    layout: NowPlayingLayout,
     endButton: (@Composable () -> Unit)? = null,
     endInset: Dp = 0.dp,
 ) {
-    // Reserve the window-menu end inset only when the shared media bar is hidden (restricted
-    // fallback player in a Spatial window): the More button sits left of the floating menu.
-    val headerAvail = (innerWidth - endInset).coerceAtLeast(0.dp)
-    val miniArt = minOf(88.dp, innerWidth * 0.28f, innerHeight * 0.30f).coerceIn(56.dp, 88.dp)
-    val endWidth = if (endButton != null) 48.dp else 0.dp
-    val textWithArt = headerAvail - miniArt - 8.dp - endWidth
-    val showArt = innerHeight >= 230.dp && headerAvail >= 210.dp && textWithArt >= 96.dp
-    val wide = headerAvail >= 340.dp
     Row(Modifier.fillMaxWidth().padding(end = endInset), verticalAlignment = Alignment.CenterVertically) {
-        if (showArt) {
+        if (layout.compactShowArt) {
             NowPlayingArtwork(
                 info.art,
                 radius = 18.dp,
                 radiusOverride = 18.dp,
                 skin = skin,
-                modifier = Modifier.size(miniArt),
+                modifier = Modifier.size(layout.art.dp),
             )
             Spacer(Modifier.width(8.dp))
         }
         Column(Modifier.weight(1f)) {
             Text(
                 info.title,
-                style = if (wide) {
-                    MaterialTheme.typography.titleLarge.copy(fontSize = 26.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold)
-                } else {
-                    MaterialTheme.typography.titleMedium.copy(fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold)
-                },
-                maxLines = 1,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = layout.titleSizeSp.sp,
+                    lineHeight = layout.titleLineHeightSp.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                maxLines = layout.titleLines,
                 overflow = TextOverflow.Ellipsis,
             )
             if (info.artist.isNotEmpty()) {
                 Text(
                     info.artist,
-                    style = if (wide) {
-                        MaterialTheme.typography.bodyMedium.copy(fontSize = 22.sp, lineHeight = 26.sp)
-                    } else {
-                        MaterialTheme.typography.bodySmall.copy(fontSize = 18.sp, lineHeight = 22.sp)
-                    },
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = layout.artistSizeSp.sp,
+                        lineHeight = layout.artistLineHeightSp.sp,
+                    ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
