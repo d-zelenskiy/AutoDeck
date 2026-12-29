@@ -698,6 +698,8 @@
     <string name="setup_style_high_contrast">Высокий контраст</string>
     <string name="setup_style_night">Ночь</string>
     <string name="setup_style_retro">Ретро</string>
+    <string name="setup_style_spatial">Пространственное стекло</string>
+    <string name="setup_style_spatial_hint">Тёмные цвета — тонированное стекло; светлые — светлое стекло.</string>
     <string name="strada_my_vehicle">Мой автомобиль</string>
     <string name="strada_add_photo_hint">Добавьте фото автомобиля в разделе «Настроить»</string>
     <string name="strada_speed">Скорость</string>

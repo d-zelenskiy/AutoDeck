@@ -33,7 +33,7 @@ class AdbTransport(
     }
 
     /** A view into an outgoing payload; lets chunked writes avoid copying every WRTE body. */
-    private class Slice(val data: ByteArray, val offset: Int, val length: Int) {
+    private class Slice(val data: ByteArray, val offset: Int, val length: Int, val frameId: Long) {
         private val at = System.nanoTime()
         fun ageMs() = (System.nanoTime() - at) / 1_000_000
     }
@@ -41,6 +41,8 @@ class AdbTransport(
     inner class Stream(override val localId: Int, val remoteId: Int, val service: String, val handler: StreamHandler) : MirrorStream {
         private val queue = ArrayDeque<Slice>()
         private var canSend = true
+        private var nextFrameId = 0L
+        private var inFlightFrameId = -1L
         @Volatile override var closed = false
             private set
 
@@ -48,10 +50,11 @@ class AdbTransport(
         override fun write(data: ByteArray) {
             if (closed || data.isEmpty()) return
             synchronized(this) {
+                val frameId = ++nextFrameId
                 var off = 0
                 while (off < data.size) {
                     val n = minOf(maxData, data.size - off)
-                    queue.add(Slice(data, off, n))
+                    queue.add(Slice(data, off, n, frameId))
                     off += n
                 }
             }
@@ -60,7 +63,19 @@ class AdbTransport(
 
         override fun backlogAgeMs(): Long = synchronized(this) { queue.peek()?.ageMs() ?: 0L }
 
-        override fun clearBacklog() = synchronized(this) { queue.clear() }
+        override fun clearBacklog() = synchronized(this) {
+            // Always keep the remaining slices of the in-flight frame (even if canSend
+            // already flipped true in onRemoteOkay); drop only frames not yet started.
+            val keep = inFlightFrameId
+            if (keep < 0L) {
+                queue.clear()
+            } else {
+                val iterator = queue.iterator()
+                while (iterator.hasNext()) {
+                    if (iterator.next().frameId != keep) iterator.remove()
+                }
+            }
+        }
 
         internal fun onRemoteOkay() {
             synchronized(this) { canSend = true }
@@ -72,6 +87,7 @@ class AdbTransport(
                 if (!canSend || closed) return
                 val c = queue.poll() ?: return
                 canSend = false
+                inFlightFrameId = c.frameId
                 c
             }
             sendPacket(CMD_WRTE, localId, remoteId, chunk.data, chunk.offset, chunk.length)

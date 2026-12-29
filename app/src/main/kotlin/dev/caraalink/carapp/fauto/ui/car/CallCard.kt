@@ -49,6 +49,7 @@ import dev.caraalink.R
 import dev.caraalink.carapp.fauto.Settings
 import dev.caraalink.carapp.fauto.car.Calls
 import dev.caraalink.carapp.fauto.ui.theme.LocalCarDimens
+import dev.caraalink.ui.theme.spatial.liquidGlass
 
 private val Green = Color(0xFF2E7D32)
 private val Red = Color(0xFFD32F2F)
@@ -66,9 +67,18 @@ internal fun CallOverlay(state: CarUiState, actions: CarActions, modifier: Modif
 
 @Composable
 private fun Ringing(call: CarCall, actions: CarActions, modifier: Modifier) {
+    val shape = RoundedCornerShape(32.dp)
+    val skin = LocalSpatialSkin.current
+    val cardModifier = if (skin != null) {
+        modifier.padding(16.dp).widthIn(max = 760.dp)
+            .liquidGlass(skin.tokens, shape, skin.map, fill = skin.tokens.navCardFill, drawShadow = false)
+            .padding(24.dp)
+    } else {
+        modifier.padding(16.dp).widthIn(max = 760.dp).clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest).padding(24.dp)
+    }
     Row(
-        modifier.padding(16.dp).widthIn(max = 760.dp).clip(RoundedCornerShape(32.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest).padding(24.dp),
+        cardModifier,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(64.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {

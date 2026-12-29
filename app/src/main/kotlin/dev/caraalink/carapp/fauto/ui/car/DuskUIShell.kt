@@ -60,6 +60,7 @@ import dev.caraalink.carapp.templates.LocalMapDock
 import dev.caraalink.carapp.templates.mapDockHeight
 import dev.caraalink.carapp.templates.mapDockReserve
 import dev.caraalink.carapp.fauto.ui.theme.LocalCarDimens
+import dev.caraalink.ui.theme.spatial.liquidGlass
 
 /**
  * "Dusk": AARE's second layout, matching `CarUI/dusk-8in.html` (built for an 8", 17.5x10.5 cm,
@@ -385,25 +386,46 @@ private fun DuskHeader(state: CarUiState, actions: CarActions, palette: HybridPa
 /** Rounded-square ("squircle") tiles, matching `dusk-8in.html`'s 4-column apps grid. The Classic layout's Apps screen uses it too. */
 @Composable
 internal fun DuskLauncher(state: CarUiState, actions: CarActions, palette: HybridPalette, modifier: Modifier) {
+    val skin = LocalSpatialSkin.current
     LazyVerticalGrid(
         columns = GridCells.Adaptive(160.dp),
-        modifier = modifier,
+        modifier = if (skin != null) modifier.background(skin.tokens.tabScrim) else modifier,
         contentPadding = PaddingValues(24.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
         horizontalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         items(state.apps, key = { it.id }) { app ->
-            Column(
-                Modifier.clip(RoundedCornerShape(24.dp)).clickable { actions.openApp(app) }.padding(12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                val tileShape = dev.caraalink.carapp.fauto.ui.theme.LocalCarIconShape.current
-                Box(
-                    Modifier.size(96.dp).clip(tileShape).background(palette.card2).border(1.dp, palette.line, tileShape),
-                    contentAlignment = Alignment.Center,
-                ) { AppIcon(app, 96) }
-                Spacer(Modifier.height(10.dp))
-                Text(app.label, style = MaterialTheme.typography.labelLarge, color = palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (skin != null) {
+                // One clickable node for the whole cell: glass tile with press scale + rim flash.
+                Column(
+                    Modifier.liquidGlass(
+                        tokens = skin.tokens,
+                        shape = RoundedCornerShape(24.dp),
+                        backdrop = skin.map,
+                        fill = skin.tokens.chipFill,
+                        onClick = { actions.openApp(app) },
+                        onClickLabel = app.label,
+                        drawShadow = false,
+                    ).padding(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(Modifier.size(96.dp), contentAlignment = Alignment.Center) { AppIcon(app, 96) }
+                    Spacer(Modifier.height(10.dp))
+                    Text(app.label, style = MaterialTheme.typography.labelLarge, color = palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            } else {
+                Column(
+                    Modifier.clip(RoundedCornerShape(24.dp)).clickable { actions.openApp(app) }.padding(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    val tileShape = dev.caraalink.carapp.fauto.ui.theme.LocalCarIconShape.current
+                    Box(
+                        Modifier.size(96.dp).clip(tileShape).background(palette.card2).border(1.dp, palette.line, tileShape),
+                        contentAlignment = Alignment.Center,
+                    ) { AppIcon(app, 96) }
+                    Spacer(Modifier.height(10.dp))
+                    Text(app.label, style = MaterialTheme.typography.labelLarge, color = palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }

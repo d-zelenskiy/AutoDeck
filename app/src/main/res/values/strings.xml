@@ -701,6 +701,8 @@
     <string name="setup_style_high_contrast">High contrast</string>
     <string name="setup_style_night">Night</string>
     <string name="setup_style_retro">Retro</string>
+    <string name="setup_style_spatial">Spatial Glass</string>
+    <string name="setup_style_spatial_hint">Dark colors pick tinted glass; light colors pick light glass.</string>
     <string name="strada_my_vehicle">My vehicle</string>
     <string name="strada_add_photo_hint">Add a photo of your vehicle in Customize</string>
     <string name="strada_speed">Speed</string>

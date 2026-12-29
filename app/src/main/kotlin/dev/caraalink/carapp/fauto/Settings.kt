@@ -149,7 +149,10 @@ class Settings(context: Context) {
         get() = prefs.getFloat("music_widget_size", 0.5f)
         set(v) = prefs.edit { putFloat("music_widget_size", v) }
 
-    /** The car screen's color theme: [STYLE_MIDNIGHT] (the default), [STYLE_AURORA], [STYLE_FOREST], [STYLE_LIGHT] or [STYLE_SPORT]. */
+    /**
+     * The car screen's color theme: [STYLE_MIDNIGHT] (the default), [STYLE_AURORA], [STYLE_FOREST],
+     * [STYLE_LIGHT], [STYLE_SPORT], [STYLE_DUSK] or [STYLE_SPATIAL].
+     */
     var carStyle: String
         get() = prefs.getString("car_style", STYLE_MIDNIGHT) ?: STYLE_MIDNIGHT
         set(v) = prefs.edit { putString("car_style", v) }
@@ -487,6 +490,12 @@ class Settings(context: Context) {
         const val STYLE_LIGHT = "light"
         const val STYLE_SPORT = "sport"
         const val STYLE_DUSK = "dusk"
+        /**
+         * Spatial Glass: visionOS-style Liquid Glass surfaces floating over a live spatial map
+         * backdrop. The existing Colors setting (`car_theme` / the car's day-night signal) picks
+         * Tinted dark glass at night and Light glass by day.
+         */
+        const val STYLE_SPATIAL = "spatial"
         // Color themes ported from AARE 1.6.0's built-in styles.
         const val STYLE_ANDROID_AUTO = "android_auto"
         const val STYLE_ANDROID_AUTO_2019 = "android_auto_2019"

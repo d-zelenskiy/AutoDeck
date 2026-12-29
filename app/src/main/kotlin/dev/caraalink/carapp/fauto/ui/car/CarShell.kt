@@ -64,6 +64,7 @@ import kotlinx.coroutines.delay
 import dev.caraalink.R
 import dev.caraalink.carapp.fauto.ui.theme.LocalCarDimens
 import dev.caraalink.carapp.fauto.ui.theme.LocalCarIconShape
+import dev.caraalink.ui.theme.spatial.liquidGlass
 
 /**
  * Root of the car screen: AARE's one shell (a fixed rail, a persistent bottom bar, a dashboard
@@ -106,6 +107,22 @@ internal fun Clock() {
 internal fun Card(modifier: Modifier, onClick: (() -> Unit)? = null, onClickLabel: String? = null, content: @Composable () -> Unit) {
     val r = LocalCarDimens.current.cardRadius
     val shape = RoundedCornerShape(r)
+    val skin = LocalSpatialSkin.current
+    if (skin != null) {
+        Box(
+            modifier
+                .then(if (onClick != null) Modifier.carFocusHighlight(shape) else Modifier)
+                .liquidGlass(
+                    tokens = skin.tokens,
+                    shape = shape,
+                    backdrop = skin.map,
+                    fill = skin.tokens.fill,
+                    onClick = onClick,
+                    onClickLabel = onClickLabel,
+                ),
+        ) { content() }
+        return
+    }
     Box(
         modifier
             .clip(shape)
@@ -125,7 +142,7 @@ internal fun NavCard(state: CarUiState, actions: CarActions, navMap: @Composable
     // Maps) shows its own map and guidance, so prefer it over the "navigating on the phone" card —
     // even when that card arrived first, before the app list was built.
     val hosted = nav != null && (nav.kind == CarAppKind.NAVIGATION || nav.kind == CarAppKind.PROJECTED || nav.kind == CarAppKind.OFFLINE_MAP)
-    Card(modifier) {
+    val body: @Composable () -> Unit = {
         if (guidance != null && !hosted) {
             GuidanceCard(guidance.primary, guidance.secondary, guidance.detail, guidance.appLabel, guidance.arrow)
         } else if (nav != null) {
@@ -148,6 +165,33 @@ internal fun NavCard(state: CarUiState, actions: CarActions, navMap: @Composable
                 }
             }
         }
+    }
+    val skin = LocalSpatialSkin.current
+    if (skin != null) {
+        val shape = RoundedCornerShape(LocalCarDimens.current.cardRadius)
+        // A hosted live map (SurfaceView) must stay opaque and must never sit under liquidGlass
+        // (graphicsLayer/clip/shadow/backdrop): render a plain opaque card frame with a glass rim.
+        val hostedMapVisible = nav != null && (hosted || guidance == null)
+        if (hostedMapVisible) {
+            Box(
+                modifier
+                    .clip(shape)
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                    .border(1.dp, skin.tokens.rimColors.first(), shape),
+            ) { body() }
+        } else {
+            val fill = if (guidance != null && !hosted) skin.tokens.navCardFill else skin.tokens.mapFill
+            Box(
+                modifier.liquidGlass(
+                    tokens = skin.tokens,
+                    shape = shape,
+                    backdrop = skin.map,
+                    fill = fill,
+                ),
+            ) { body() }
+        }
+    } else {
+        Card(modifier) { body() }
     }
 }
 
@@ -405,10 +449,16 @@ internal fun NoticeOverlay(state: CarUiState, actions: CarActions, modifier: Mod
         delay(8_000)
         actions.dismissNotice(notice)
     }
-    Column(
-        modifier.padding(16.dp).fillMaxWidth(0.78f).clip(RoundedCornerShape(28.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest).padding(16.dp),
-    ) {
+    val shape = RoundedCornerShape(28.dp)
+    val skin = LocalSpatialSkin.current
+    val base = if (skin != null) {
+        modifier.padding(16.dp).fillMaxWidth(0.78f)
+            .liquidGlass(skin.tokens, shape, skin.map, fill = skin.tokens.navCardFill, drawShadow = false)
+    } else {
+        modifier.padding(16.dp).fillMaxWidth(0.78f).clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+    }
+    Column(base.padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (notice.icon != null) {
                 Image(notice.icon.asImageBitmap(), null, Modifier.size(56.dp).aspectRatio(1f).clip(CircleShape))

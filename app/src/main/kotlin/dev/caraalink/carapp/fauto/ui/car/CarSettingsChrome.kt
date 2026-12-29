@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.caraalink.ui.theme.spatial.SpatialTokens
 
 /** Which side-bar choices the car settings screen may offer for this shell. */
 enum class RailChoice { NONE, SIDE_ONLY, WITH_AUTO_HIDE }
@@ -146,6 +147,34 @@ internal fun duskChrome(p: HybridPalette, cardRadius: Dp, gutter: Dp): CarSettin
     gutter = gutter,
     showSidebar = true,
     switchOnBrush = Brush.linearGradient(listOf(p.accent, p.accent2)),
+)
+
+/** Spatial Glass (HybridShell): translucent-safe cards and chips over the shell's app scrim. */
+internal fun spatialChrome(p: HybridPalette, tokens: SpatialTokens, cardRadius: Dp, gutter: Dp): CarSettingsChrome = CarSettingsChrome(
+    // Tinted #12161E @0.82 / Light #FFFFFF @0.80: translucent glass safe over the app scrim.
+    cardFill = if (tokens.dark) Color(0xFF12161E).copy(alpha = 0.82f) else Color(0xFFFFFFFF).copy(alpha = 0.80f),
+    cardBorder = p.line,
+    tileFill = tokens.chipFill,
+    tileBorder = p.line,
+    text = p.text,
+    muted = p.muted,
+    divider = p.line,
+    accent = p.accent,
+    selectedFill = tokens.chipActive,
+    selectedContent = p.text,
+    selectedBorder = SolidColor(p.accent),
+    selectedBorderWidth = 2.dp,
+    switchOnTrack = p.accent,
+    switchOnThumb = p.onAccent,
+    switchOffTrack = tokens.chipFill,
+    switchOffBorder = p.line,
+    switchOffThumb = p.muted,
+    warnFill = p.warn.copy(alpha = 0.18f),
+    warnContent = p.warn,
+    dialogFill = if (tokens.dark) Color(0xFF12161E) else Color(0xFFFFFFFF),
+    cardRadius = cardRadius,
+    gutter = gutter,
+    showSidebar = false,
 )
 
 internal val ClassicCaps = CarSettingsCaps(

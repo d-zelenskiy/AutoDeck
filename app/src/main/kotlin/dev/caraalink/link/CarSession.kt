@@ -461,10 +461,12 @@ class CarSession(
     /** One line per watchdog tick so a drive log shows the rate at every stage. */
     private fun logStats() {
         val (req, sent, enc) = statsAt
-        logger.log("stats 5s: requests=${frameRequests - req} sent=${framesSent - sent} encoded=${framesEncoded - enc} " +
+        val requestDelta = frameRequests - req
+        val sentDelta = framesSent - sent
+        logger.log("stats 5s: requests=$requestDelta sent=$sentDelta encoded=${framesEncoded - enc} " +
             "queued=${pullQueue.size} pending=$pendingRequests | ${dev.caraalink.diagnostics.PerfStats.summary()}")
         statsAt = Triple(frameRequests, framesSent, framesEncoded)
-        updateAdaptiveBitrate()
+        updateAdaptiveBitrate(activeTraffic = requestDelta > 0 || sentDelta > 0)
     }
 
     private fun thermalStatus(): Int = runCatching {
@@ -473,16 +475,19 @@ class CarSession(
     }.getOrDefault(VideoQualityPolicy.THERMAL_NONE)
 
     /** Feeds one 5 s observation into [VideoQualityPolicy] and applies only actual changes. */
-    private fun updateAdaptiveBitrate() {
+    private fun updateAdaptiveBitrate(activeTraffic: Boolean) {
         val base = baseBitRate
         if (base <= 0) return
-        val droppedTotal = dev.caraalink.diagnostics.PerfStats.mirrorFramesDropped
-        val dropped = (droppedTotal - lastDroppedAtStats).coerceAtLeast(0L).toInt()
-        lastDroppedAtStats = droppedTotal
+        val dropped: Int
         val queued: Int
-        synchronized(frameLock) { queued = pullQueue.size }
+        synchronized(frameLock) {
+            val droppedTotal = dev.caraalink.diagnostics.PerfStats.mirrorFramesDropped
+            dropped = (droppedTotal - lastDroppedAtStats).coerceAtLeast(0L).toInt()
+            lastDroppedAtStats = droppedTotal
+            queued = pullQueue.size
+        }
         val backlog = dataStream?.backlogAgeMs() ?: 0L
-        val pressure = dropped > 0 || queued > 1 || backlog > MAX_PUSH_LAG_MS
+        val pressure = activeTraffic && (dropped > 0 || queued > 1 || backlog > MAX_PUSH_LAG_MS)
         stableVideoTicks = if (pressure) 0 else stableVideoTicks + 1
         val thermal = thermalStatus()
         val next = VideoQualityPolicy.nextBitrate(
@@ -496,6 +501,7 @@ class CarSession(
             adaptiveEnabled = AppSettings.videoAdaptiveBitrate(context),
             thermalEnabled = AppSettings.videoThermalThrottle(context),
             maxPushLagMs = MAX_PUSH_LAG_MS,
+            activeTraffic = activeTraffic,
         )
         if (next != currentBitRate && next > 0) {
             logger.log(
@@ -673,7 +679,9 @@ class CarSession(
         )
         currentBitRate = initialBitRate
         stableVideoTicks = 0
-        lastDroppedAtStats = dev.caraalink.diagnostics.PerfStats.mirrorFramesDropped
+        synchronized(frameLock) {
+            lastDroppedAtStats = dev.caraalink.diagnostics.PerfStats.mirrorFramesDropped
+        }
         encoder?.release()
         val enc = CarVideoEncoder(config.encodeWidth, config.encodeHeight, fps, initialBitRate, ::onEncodedFrame)
         try {
@@ -975,6 +983,7 @@ class CarSession(
             waitingForKey = true
             pendingRequests = 0
             pullQueue.clear()
+            lastDroppedAtStats = dev.caraalink.diagnostics.PerfStats.mirrorFramesDropped
         }
         logger.log("data stream open; encoded so far=$framesEncoded, requesting keyframe")
         ConnectionStateHolder.update { it.copy(phase = ConnectionPhase.STREAMING) }
@@ -983,7 +992,12 @@ class CarSession(
     }
 
     override fun onDataStreamClosed(stream: MirrorStream) {
-        synchronized(frameLock) { if (dataStream === stream) dataStream = null }
+        synchronized(frameLock) {
+            if (dataStream === stream) {
+                dataStream = null
+                lastDroppedAtStats = dev.caraalink.diagnostics.PerfStats.mirrorFramesDropped
+            }
+        }
         logger.log("data stream closed; requests=$frameRequests sent=$framesSent encoded=$framesEncoded")
     }
 
@@ -1082,7 +1096,6 @@ class CarSession(
                     dev.caraalink.diagnostics.PerfStats.mirrorFramesDropped++
                     configSent = false
                     stream.clearBacklog()
-                    encoder?.requestKeyFrame()
                     return
                 }
                 waitingForKey = false
@@ -1106,6 +1119,7 @@ class CarSession(
                     }
                     dev.caraalink.diagnostics.PerfStats.mirrorFramesDropped += pullQueue.size
                     pullQueue.clear()
+                    configSent = false
                     stream.clearBacklog()
                 }
                 pullQueue.add(data)
@@ -1120,6 +1134,7 @@ class CarSession(
                     encoder?.requestKeyFrame()
                     return
                 }
+                configSent = false
                 stream.clearBacklog()
             }
             sendFrameLocked(stream, data)
@@ -1129,7 +1144,7 @@ class CarSession(
     companion object {
         private const val TAG = "CarSession"
         private const val APPSTATUS_BACKGROUND = 0x20030
-        private const val MAX_PULL_QUEUE = 2
+        private const val MAX_PULL_QUEUE = 4
         private const val ENCODER_STALL_MS = 200L
         private const val STATS_INTERVAL_MS = 5_000L
         private const val DESKTOP_RECOVER_MS = 15_000L

@@ -63,12 +63,13 @@ object VideoQualityPolicy {
         adaptiveEnabled: Boolean,
         thermalEnabled: Boolean,
         maxPushLagMs: Long = 150L,
+        activeTraffic: Boolean = true,
     ): Int {
         if (baseBps <= 0) return 0
         val ceiling = thermalCeiling(baseBps, thermalStatus, thermalEnabled)
         if (!adaptiveEnabled) return ceiling
         val floor = maxOf(MIN_BITRATE_BPS, (baseBps * MIN_FLOOR_FRACTION).toInt()).coerceAtMost(ceiling)
-        val pressure = droppedFrames > 0 || queuedFrames > 1 || backlogAgeMs > maxPushLagMs
+        val pressure = activeTraffic && (droppedFrames > 0 || queuedFrames > 1 || backlogAgeMs > maxPushLagMs)
         var next = currentBps.coerceIn(floor, ceiling)
         next = if (pressure) {
             (next * DROP_FACTOR).toInt().coerceAtLeast(floor)

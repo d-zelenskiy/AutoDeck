@@ -80,6 +80,23 @@ class VideoQualityPolicyTest {
     }
 
     @Test
+    fun `idle traffic ignores drops queue and backlog and still counts stable ticks`() {
+        val idleAtBase = VideoQualityPolicy.nextBitrate(
+            currentBps = 4_000_000, baseBps = 4_000_000, droppedFrames = 5, queuedFrames = 4,
+            backlogAgeMs = 500, stableTicks = 0, thermalStatus = 0, adaptiveEnabled = true,
+            thermalEnabled = false, activeTraffic = false,
+        )
+        assertEquals(4_000_000, idleAtBase)
+
+        val idleRecovers = VideoQualityPolicy.nextBitrate(
+            currentBps = 3_000_000, baseBps = 6_000_000, droppedFrames = 5, queuedFrames = 4,
+            backlogAgeMs = 500, stableTicks = VideoQualityPolicy.RECOVERY_TICKS, thermalStatus = 0,
+            adaptiveEnabled = true, thermalEnabled = false, activeTraffic = false,
+        )
+        assertEquals((3_000_000 * 1.10f).toInt(), idleRecovers)
+    }
+
+    @Test
     fun `adaptive off follows only the thermal ceiling`() {
         val cooled = VideoQualityPolicy.nextBitrate(
             currentBps = 2_000_000, baseBps = 6_000_000, droppedFrames = 0, queuedFrames = 0,

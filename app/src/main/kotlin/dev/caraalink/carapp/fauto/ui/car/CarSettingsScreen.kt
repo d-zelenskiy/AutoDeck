@@ -252,23 +252,6 @@ private class CarSettingsState(settings: Settings) {
     var compat by mutableStateOf(settings.wirelessCompatMode)
 }
 
-/** Color styles offered by the picker, in the order F-Auto's `CarStyleOptions` lists them. */
-private val CAR_STYLES: List<Pair<String, Int>> = listOf(
-    Settings.STYLE_DUSK to R.string.setup_style_dusk,
-    Settings.STYLE_MIDNIGHT to R.string.setup_style_midnight,
-    Settings.STYLE_AURORA to R.string.setup_style_aurora,
-    Settings.STYLE_FOREST to R.string.setup_style_forest,
-    Settings.STYLE_SPORT to R.string.setup_style_sport,
-    Settings.STYLE_LIGHT to R.string.setup_style_light,
-    Settings.STYLE_ANDROID_AUTO to R.string.setup_style_android_auto,
-    Settings.STYLE_ANDROID_AUTO_2019 to R.string.setup_style_android_auto_2019,
-    Settings.STYLE_CARPLAY to R.string.setup_style_carplay,
-    Settings.STYLE_MATERIAL_YOU to R.string.setup_style_material_you,
-    Settings.STYLE_HIGH_CONTRAST to R.string.setup_style_high_contrast,
-    Settings.STYLE_NIGHT to R.string.setup_style_night,
-    Settings.STYLE_RETRO to R.string.setup_style_retro,
-)
-
 private const val RAIL_CHOICE_AUTO_HIDE = "auto_hide"
 
 /** The side-bar picker's current value: [RAIL_CHOICE_AUTO_HIDE] when [Settings.railAutoHide] is on, else [Settings.railPosition]. */
@@ -703,8 +686,13 @@ private fun SectionCards(
                 CarSettingCard(title = stringResource(R.string.setup_category_theme)) {
                     CarChoice(
                         title = stringResource(R.string.setup_choice_style),
-                        options = CAR_STYLES.map { (value, labelRes) -> value to stringResource(labelRes) },
+                        options = CarStyleOptions.map { it.style to stringResource(it.labelRes) },
                         selected = state.style,
+                        supporting = if (state.style == Settings.STYLE_SPATIAL) {
+                            stringResource(R.string.setup_style_spatial_hint)
+                        } else {
+                            null
+                        },
                     ) { state.style = it; settings.carStyle = it }
                 }
             }

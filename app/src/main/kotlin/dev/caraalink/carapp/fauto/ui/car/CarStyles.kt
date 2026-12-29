@@ -17,6 +17,7 @@ internal class CarStyleOption(val style: String, @StringRes val labelRes: Int, v
 /** Every car color style, in the order the pickers list them: the fork's own first, then AARE 1.6.0's. */
 internal val CarStyleOptions: List<CarStyleOption> = listOf(
     CarStyleOption(Settings.STYLE_DUSK, R.string.setup_style_dusk, listOf(Color(0xFF8A1D38), Color(0xFF1B3BB0))),
+    CarStyleOption(Settings.STYLE_SPATIAL, R.string.setup_style_spatial, listOf(Color(0xFF7DD3FC), Color(0xFF6366F1))),
     CarStyleOption(Settings.STYLE_MIDNIGHT, R.string.setup_style_midnight, listOf(Color(0xFF141925), Color(0xFF46E0C8))),
     CarStyleOption(Settings.STYLE_AURORA, R.string.setup_style_aurora, listOf(Color(0xFFFF9AD0), Color(0xFF4FB4FF))),
     CarStyleOption(Settings.STYLE_FOREST, R.string.setup_style_forest, listOf(Color(0xFF14241C), Color(0xFF5FD66C))),

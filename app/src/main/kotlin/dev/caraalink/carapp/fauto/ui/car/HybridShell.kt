@@ -1,6 +1,7 @@
 package dev.caraalink.carapp.fauto.ui.car
 
 import androidx.car.app.model.CarIcon
+import androidx.car.app.navigation.model.Maneuver
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -100,6 +102,14 @@ import kotlin.math.roundToInt
 import dev.caraalink.R
 import dev.caraalink.carapp.fauto.Settings
 import dev.caraalink.carapp.fauto.ui.theme.LocalCarDimens
+import dev.caraalink.ui.theme.spatial.SpatialDrive
+import dev.caraalink.ui.theme.spatial.SpatialGlassTokens
+import dev.caraalink.ui.theme.spatial.SpatialMapBackdrop
+import dev.caraalink.ui.theme.spatial.SpatialMapState
+import dev.caraalink.ui.theme.spatial.SpatialRoute
+import dev.caraalink.ui.theme.spatial.SpatialTurn
+import dev.caraalink.ui.theme.spatial.liquidGlass
+import dev.caraalink.ui.theme.spatial.rememberSpatialMapState
 
 /**
  * "Hybrid": AARE's one shell — a fixed left icon rail and a persistent bottom media/status bar
@@ -181,21 +191,42 @@ private val DuskPalette = HybridPalette(
     warn = Color(0xFFFFB547), bad = Color(0xFFFF7A8A), onAccent = Color(0xFFFFFFFF),
 )
 
+// Spatial Glass: the design brief's Tinted dark + Light glass palettes.
+internal val SpatialTintedPalette = HybridPalette(
+    bg = solid(Color(0xFF070A10)), card = Color(0xFF12161E), card2 = Color(0xFF1B2230), line = Color(0x24FFFFFF),
+    text = Color(0xFFFFFFFF), muted = Color(0xFFC7D2E0), accent = Color(0xFF38BDF8), accent2 = Color(0xFF6366F1),
+    warn = Color(0xFFFFB547), bad = Color(0xFFFF8A80), onAccent = Color(0xFF04121D),
+)
+
+internal val SpatialLightPalette = HybridPalette(
+    bg = solid(Color(0xFFDCE9F5)), card = Color(0xFFF2F8FD), card2 = Color(0xFFDCEBF7), line = Color(0xFFB6C6D6),
+    text = Color(0xFF0B1220), muted = Color(0xFF334155), accent = Color(0xFF0A6EA8), accent2 = Color(0xFF4F46E5),
+    warn = Color(0xFFA15C00), bad = Color(0xFFB3261E), onAccent = Color(0xFFFFFFFF),
+)
+
 /**
  * The palette for the chosen theme, by day or night: the "Colors" setting (the car's day/night
  * signal, or always dark, or always light) picks [night]. For the dark themes night is the chosen
  * theme, while by day the surfaces stay the shared Light palette and the accent hues still follow
  * the selected style — each one as a deep light-safe shade (see [lightPaletteFor]). The Light theme
  * is the Light palette itself both day and night, with the same deep accents (>=4.5:1 on white).
+ * Spatial Glass picks its own Tinted dark or Light glass palette directly.
  */
-internal fun paletteFor(style: String, night: Boolean): HybridPalette =
-    if (night && style != Settings.STYLE_LIGHT) paletteFor(style) else lightPaletteFor(style)
+internal fun paletteFor(style: String, night: Boolean): HybridPalette = when {
+    style == Settings.STYLE_SPATIAL -> if (night) SpatialTintedPalette else SpatialLightPalette
+    night && style != Settings.STYLE_LIGHT -> paletteFor(style)
+    else -> lightPaletteFor(style)
+}
 
 /**
  * The always-dark palette for the bars when "Dark bar" is on: the chosen theme, or Midnight when
- * the chosen theme is Light itself.
+ * the chosen theme is Light itself. Spatial Glass bars are dark tinted glass.
  */
-internal fun barPaletteFor(style: String): HybridPalette = if (style == Settings.STYLE_LIGHT) MidnightPalette else paletteFor(style)
+internal fun barPaletteFor(style: String): HybridPalette = when (style) {
+    Settings.STYLE_LIGHT -> MidnightPalette
+    Settings.STYLE_SPATIAL -> SpatialTintedPalette
+    else -> paletteFor(style)
+}
 
 internal fun paletteFor(style: String): HybridPalette = when (style) {
     Settings.STYLE_AURORA -> AuroraPalette
@@ -203,6 +234,7 @@ internal fun paletteFor(style: String): HybridPalette = when (style) {
     Settings.STYLE_LIGHT -> LightPalette
     Settings.STYLE_SPORT -> SportPalette
     Settings.STYLE_DUSK -> DuskPalette
+    Settings.STYLE_SPATIAL -> SpatialTintedPalette
     else -> portedPaletteFor(style) ?: MidnightPalette
 }
 
@@ -270,6 +302,7 @@ private fun accentOnLight(c: Color, ratio: Float = LightAccentContrast): Color {
 
 /** Day palette: LightPalette surfaces + the chosen style's own accent hues as deep light-safe shades; white onAccent + >=4.5:1 vs white. */
 internal fun lightPaletteFor(style: String): HybridPalette {
+    if (style == Settings.STYLE_SPATIAL) return SpatialLightPalette
     val source = paletteFor(style)
     return LightPalette.copy(
         accent = accentOnLight(source.accent),
@@ -341,6 +374,43 @@ private fun today(skeleton: String): String {
     }
 }
 
+private class SpatialHost(val map: SpatialMapState)
+
+/**
+ * Spatial Glass backdrop host: real trip/phone guidance drives the route, real GPS drives motion
+ * and the ego marker. When a hosted nav map is on screen the backdrop draws neither route nor ego,
+ * so it never competes with the live map. Only composed while `STYLE_SPATIAL` is active.
+ */
+@Composable
+private fun rememberSpatialHost(state: CarUiState): SpatialHost {
+    val screen = state.screen
+    val nav = state.app(state.activeNavAppId)
+    val hosted = nav != null && (
+        nav.kind == CarAppKind.NAVIGATION || nav.kind == CarAppKind.PROJECTED || nav.kind == CarAppKind.OFFLINE_MAP
+        )
+    val guidance = state.phoneGuidance
+    val hostedMapVisible = screen == CarScreen.Dashboard && nav != null && (hosted || guidance == null)
+    val trip = state.trip
+    val gps = rememberGpsDrive(enabled = !hostedMapVisible)
+    val tripActive = trip != null
+    val maneuverType = trip?.steps.orEmpty().firstOrNull()?.maneuver?.type ?: Maneuver.TYPE_UNKNOWN
+    val route = remember(tripActive, maneuverType, guidance != null, hostedMapVisible) {
+        when {
+            hostedMapVisible -> SpatialRoute(active = false)
+            tripActive -> SpatialRoute(active = true, turn = spatialTurnFor(maneuverType))
+            guidance != null -> SpatialRoute(active = true, turn = SpatialTurn.STRAIGHT)
+            else -> SpatialRoute(active = false)
+        }
+    }
+    val drive = if (hostedMapVisible) {
+        SpatialDrive()
+    } else {
+        SpatialDrive(speedKmh = gps.speedKmh, bearingDeg = gps.bearingDeg, hasFix = gps.hasFix)
+    }
+    val map = rememberSpatialMapState(route = route, drive = drive, dark = state.night)
+    return remember(map) { SpatialHost(map) }
+}
+
 @Composable
 internal fun HybridShell(
     state: CarUiState,
@@ -351,13 +421,46 @@ internal fun HybridShell(
     modifier: Modifier = Modifier,
     tripIcon: @Composable (CarIcon, Color, String?, Int) -> Unit = { _, _, _, _ -> },
 ) {
-    val palette = remember(state.shellStyle, state.night) { paletteFor(state.shellStyle, state.night).forClassic() }
-    val settingsChrome = remember(palette) { classicChrome(palette, 26.dp, 14.dp) }
+    val spatial = state.shellStyle == Settings.STYLE_SPATIAL
+    val spatialTokens = remember(state.night) { SpatialGlassTokens.forMode(state.night) }
+    val palette = remember(state.shellStyle, state.night) {
+        val p = paletteFor(state.shellStyle, state.night)
+        // Spatial Glass uses its own palettes verbatim; other themes keep Classic contrast tuning.
+        if (spatial) p else p.forClassic()
+    }
+    val spatialHost = if (spatial) rememberSpatialHost(state) else null
+    val settingsChrome = remember(palette, spatialTokens, spatial) {
+        if (spatial) spatialChrome(palette, spatialTokens, 26.dp, 14.dp)
+        else classicChrome(palette, 26.dp, 14.dp)
+    }
     // "Dark bar": the rail and the bottom bar keep the dark theme while the page has day colors.
-    val darkBars = remember(state.shellStyle) { barPaletteFor(state.shellStyle).forClassic() }
+    val darkBars = remember(state.shellStyle) {
+        val p = barPaletteFor(state.shellStyle)
+        if (spatial) p else p.forClassic()
+    }
     val barPalette = if (state.darkBar) darkBars else palette
+    val barTokens = if (state.darkBar) SpatialGlassTokens.Tinted else spatialTokens
+    val spatialSkin = remember(spatialHost, spatialTokens) {
+        spatialHost?.let { SpatialSkin(spatialTokens, it.map) }
+    }
+    val barSpatialSkin = remember(spatialHost, barTokens) {
+        spatialHost?.let { SpatialSkin(barTokens, it.map) }
+    }
     val bars: @Composable (@Composable () -> Unit) -> Unit = { content ->
-        if (barPalette === palette) content() else MaterialTheme(colorScheme = colorSchemeFor(barPalette), content = content)
+        if (barPalette === palette) {
+            content()
+        } else {
+            MaterialTheme(colorScheme = colorSchemeFor(barPalette)) {
+                if (barSpatialSkin != null) {
+                    CompositionLocalProvider(
+                        LocalSpatialSkin provides barSpatialSkin,
+                        content = content,
+                    )
+                } else {
+                    content()
+                }
+            }
+        }
     }
     MaterialTheme(colorScheme = colorSchemeFor(palette)) {
         CompositionLocalProvider(
@@ -365,6 +468,7 @@ internal fun HybridShell(
             LocalCarSettingsChrome provides settingsChrome,
             LocalCarSettingsCaps provides ClassicCaps,
             LocalContentColor provides palette.text,
+            LocalSpatialSkin provides spatialSkin,
         ) {
             Box(
                 Modifier.fillMaxSize().background(palette.bg)
@@ -381,11 +485,19 @@ internal fun HybridShell(
                         }
                     },
             ) {
+                if (spatialHost != null) {
+                    SpatialMapBackdrop(spatialHost.map, dark = state.night, modifier = Modifier.matchParentSize())
+                }
                 Row(Modifier.fillMaxSize().then(modifier)) {
                     // The rail follows the "Side bar" setting here too, not just in the Dusk layout.
                     if (!state.railOnRight) bars { HybridRail(state, actions, barPalette, edgeAtEnd = true) }
                     Column(Modifier.weight(1f).fillMaxHeight()) {
                         Box(Modifier.weight(1f).fillMaxWidth()) {
+                            val skin = LocalSpatialSkin.current
+                            // Fullscreen apps stay readable over the map backdrop.
+                            if (skin != null && state.screen is CarScreen.App) {
+                                Box(Modifier.fillMaxSize().background(skin.tokens.appScrim))
+                            }
                             when (val screen = state.screen) {
                                 CarScreen.Dashboard -> HybridDashboard(state, actions, navMap, palette, Modifier.fillMaxSize().padding(16.dp))
                                 CarScreen.Launcher -> DuskLauncher(state, actions, palette, Modifier.fillMaxSize())
@@ -419,12 +531,22 @@ internal fun HybridShell(
  */
 @Composable
 private fun HybridRail(state: CarUiState, actions: CarActions, palette: HybridPalette, edgeAtEnd: Boolean) {
-    val nav = state.navApp()
-    val media = state.app(state.activeMediaAppId) ?: state.apps.firstOrNull { it.kind == CarAppKind.MEDIA }
-    val phone = state.apps.firstOrNull { it.kind == CarAppKind.PHONE }
-    val notif = state.apps.firstOrNull { it.kind == CarAppKind.NOTIFICATIONS }
-    fun on(app: CarAppEntry?) = app != null && state.screen == CarScreen.App(app.id)
     val tints = palette.railTints
+    val skin = LocalSpatialSkin.current
+    if (skin != null) {
+        // Floating glass capsule: ~104 dp wide inside the existing 116 dp rail slot, inset 12 dp.
+        Box(Modifier.fillMaxHeight().width(116.dp).padding(horizontal = 6.dp, vertical = 12.dp)) {
+            Column(
+                Modifier.fillMaxSize()
+                    .liquidGlass(skin.tokens, RoundedCornerShape(38.dp), skin.map, fill = skin.tokens.orbiterFill)
+                    .padding(vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                HybridRailTabs(state, actions, palette, tints)
+            }
+        }
+        return
+    }
     val edge: @Composable () -> Unit = { Box(Modifier.fillMaxHeight().width(1.dp).background(palette.line)) }
     Row(Modifier.fillMaxHeight().background(palette.card)) {
         if (!edgeAtEnd) edge()
@@ -432,24 +554,34 @@ private fun HybridRail(state: CarUiState, actions: CarActions, palette: HybridPa
             Modifier.fillMaxHeight().width(116.dp).padding(vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Clock()
-            Text(today("EEEd"), style = RailLabel, color = palette.muted, maxLines = 1)
-            Spacer(Modifier.height(8.dp))
-            // The tabs share the height there is: up to 88 dp each, and on a short screen they
-            // shrink (dropping their labels first) instead of running off the rail.
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                val tab = (maxHeight / 6).coerceIn(48.dp, 88.dp)
-                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly) {
-                    HybridTab("home", stringResource(R.string.dash_menu_home), state.screen == CarScreen.Dashboard, palette, tints?.getOrNull(0), tab) { actions.goHome() }
-                    HybridTab("nav", nav?.label ?: stringResource(R.string.dash_maps), on(nav), palette, tints?.getOrNull(1), tab) { nav?.let(actions::openApp) ?: actions.openLauncher() }
-                    HybridTab("media", media?.label ?: stringResource(R.string.media_fallback_label), on(media), palette, tints?.getOrNull(2), tab) { media?.let(actions::openApp) ?: actions.openLauncher() }
-                    HybridTab("phone", phone?.label ?: stringResource(R.string.setup_app_entry_phone), on(phone), palette, tints?.getOrNull(3), tab) { phone?.let(actions::openApp) ?: actions.openLauncher() }
-                    HybridTab("chat", stringResource(R.string.dash_messages), on(notif), palette, tints?.getOrNull(4), tab, badge = state.unseen > 0) { notif?.let(actions::openApp) ?: actions.openLauncher() }
-                    HybridTab("apps", stringResource(R.string.dash_menu_apps), state.screen == CarScreen.Launcher, palette, tints?.getOrNull(5), tab) { actions.openLauncher() }
-                }
-            }
+            HybridRailTabs(state, actions, palette, tints)
         }
         if (edgeAtEnd) edge()
+    }
+}
+
+@Composable
+private fun ColumnScope.HybridRailTabs(state: CarUiState, actions: CarActions, palette: HybridPalette, tints: List<Color>?) {
+    val nav = state.navApp()
+    val media = state.app(state.activeMediaAppId) ?: state.apps.firstOrNull { it.kind == CarAppKind.MEDIA }
+    val phone = state.apps.firstOrNull { it.kind == CarAppKind.PHONE }
+    val notif = state.apps.firstOrNull { it.kind == CarAppKind.NOTIFICATIONS }
+    fun on(app: CarAppEntry?) = app != null && state.screen == CarScreen.App(app.id)
+    Clock()
+    Text(today("EEEd"), style = RailLabel, color = palette.muted, maxLines = 1)
+    Spacer(Modifier.height(8.dp))
+    // The tabs share the height there is: up to 88 dp each, and on a short screen they
+    // shrink (dropping their labels first) instead of running off the rail.
+    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+        val tab = (maxHeight / 6).coerceIn(48.dp, 88.dp)
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly) {
+            HybridTab("home", stringResource(R.string.dash_menu_home), state.screen == CarScreen.Dashboard, palette, tints?.getOrNull(0), tab) { actions.goHome() }
+            HybridTab("nav", nav?.label ?: stringResource(R.string.dash_maps), on(nav), palette, tints?.getOrNull(1), tab) { nav?.let(actions::openApp) ?: actions.openLauncher() }
+            HybridTab("media", media?.label ?: stringResource(R.string.media_fallback_label), on(media), palette, tints?.getOrNull(2), tab) { media?.let(actions::openApp) ?: actions.openLauncher() }
+            HybridTab("phone", phone?.label ?: stringResource(R.string.setup_app_entry_phone), on(phone), palette, tints?.getOrNull(3), tab) { phone?.let(actions::openApp) ?: actions.openLauncher() }
+            HybridTab("chat", stringResource(R.string.dash_messages), on(notif), palette, tints?.getOrNull(4), tab, badge = state.unseen > 0) { notif?.let(actions::openApp) ?: actions.openLauncher() }
+            HybridTab("apps", stringResource(R.string.dash_menu_apps), state.screen == CarScreen.Launcher, palette, tints?.getOrNull(5), tab) { actions.openLauncher() }
+        }
     }
 }
 
@@ -618,16 +750,33 @@ private fun HybridBottomBar(
                 }
             }
     }
-    Column(Modifier.fillMaxWidth().background(palette.card)) {
+    val skin = LocalSpatialSkin.current
+    val capsule = skin != null
+    Column(
+        if (capsule) {
+            // Floating glass capsule: inset 12 dp horizontal / 10 dp bottom, ~84 dp tall.
+            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
+        } else {
+            Modifier.fillMaxWidth().background(palette.card)
+        },
+    ) {
+        val bodyModifier = if (skin != null) {
+            Modifier.fillMaxWidth().height(84.dp)
+                .liquidGlass(skin.tokens, RoundedCornerShape(26.dp), skin.map, fill = skin.tokens.fill)
+        } else {
+            Modifier.fillMaxWidth()
+        }
+        Column(bodyModifier) {
         Box(Modifier.fillMaxWidth().height(3.dp).background(palette.line)) {
             if (!onMediaApp && np != null && np.durationMs > 0) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(progress)
                     .background(Brush.horizontalGradient(listOf(palette.accent, palette.accent2))))
             }
         }
-        BoxWithConstraints(Modifier.fillMaxWidth().height(96.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth().height(if (capsule) 81.dp else 96.dp)) {
             // The route pill is the one thing a narrow head unit can do without: the rail's Maps tab is right there.
-            val boxWidth = maxWidth
+            // Measure against the pre-inset width so the capsule's 12 dp side margins don't drop the pill.
+            val boxWidth = maxWidth + if (capsule) 24.dp else 0.dp
             val roomy = boxWidth >= 900.dp
             Row(Modifier.fillMaxSize().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (!onMediaApp) {
@@ -713,6 +862,7 @@ private fun HybridBottomBar(
                 )
             }
         }
+        }
     }
 }
 
@@ -740,7 +890,14 @@ private fun HybridDashboard(state: CarUiState, actions: CarActions, navMap: @Com
             }
             if (state.weather != null) {
                 val pill = RoundedCornerShape(28.dp)
-                Box(Modifier.height(56.dp).clip(pill).background(palette.card).border(1.dp, palette.line, pill).padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
+                val skin = LocalSpatialSkin.current
+                val pillModifier = if (skin != null) {
+                    Modifier.height(56.dp).liquidGlass(skin.tokens, pill, skin.map, fill = skin.tokens.chipFill, drawShadow = false)
+                        .padding(horizontal = 18.dp)
+                } else {
+                    Modifier.height(56.dp).clip(pill).background(palette.card).border(1.dp, palette.line, pill).padding(horizontal = 18.dp)
+                }
+                Box(pillModifier, contentAlignment = Alignment.Center) {
                     WeatherChip(state.weather)
                 }
                 Spacer(Modifier.width(12.dp))

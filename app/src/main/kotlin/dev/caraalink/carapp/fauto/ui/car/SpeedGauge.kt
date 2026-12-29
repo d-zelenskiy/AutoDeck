@@ -8,14 +8,19 @@ import android.graphics.Typeface
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Bundle
+import android.os.Looper
+import android.os.SystemClock
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -29,7 +34,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import kotlinx.coroutines.delay
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -185,6 +194,108 @@ private const val SWEEP = 240f
 /** DrawScope.drawIntoCanvas shortcut used above. */
 private inline fun DrawScope.drawIntoCanvas(block: (androidx.compose.ui.graphics.Canvas) -> Unit) =
     drawContext.canvas.let(block)
+
+/** Real GPS speed, bearing and fix state for the spatial backdrop; no data means no motion. */
+data class GpsDrive(
+    val speedKmh: Float? = null,
+    val bearingDeg: Float? = null,
+    val hasFix: Boolean = false,
+)
+
+/** A GPS fix older than this expires to no-fix, so a stopped GPS stream can't keep the map moving. */
+private const val GPS_FIX_TTL_MS = 4_000L
+
+/**
+ * The phone's GPS speed/bearing/fix for the Spatial Glass backdrop, or no fix when the location
+ * permission is missing, GPS is off, or the stream has been silent for [GPS_FIX_TTL_MS]. Registers
+ * a GPS listener only while [enabled]; other themes never compose this. The fix expires on a 1 Hz
+ * ticker and immediately on provider loss; permission is re-checked on resume.
+ */
+@SuppressLint("MissingPermission")
+@Composable
+fun rememberGpsDrive(enabled: Boolean = true): GpsDrive {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val state = remember { mutableStateOf(GpsDrive()) }
+    var lastFixMs by remember { mutableLongStateOf(0L) }
+    var permissionGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    // A permission granted in system settings takes effect when coming back to the car screen.
+    DisposableEffect(enabled, lifecycleOwner) {
+        if (!enabled) {
+            onDispose { }
+        } else {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    permissionGranted = ContextCompat.checkSelfPermission(
+                        context,
+                        android.Manifest.permission.ACCESS_FINE_LOCATION,
+                    ) == PackageManager.PERMISSION_GRANTED
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+    }
+    DisposableEffect(enabled, permissionGranted) {
+        if (!enabled || !permissionGranted) {
+            state.value = GpsDrive()
+            lastFixMs = 0L
+            onDispose { }
+        } else {
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            if (lm == null) {
+                state.value = GpsDrive()
+                lastFixMs = 0L
+                onDispose { }
+            } else {
+                val listener = object : LocationListener {
+                    override fun onLocationChanged(loc: Location) {
+                        lastFixMs = SystemClock.elapsedRealtime()
+                        state.value = GpsDrive(
+                            speedKmh = if (loc.hasSpeed()) loc.speed * 3.6f else null,
+                            bearingDeg = if (loc.hasBearing()) loc.bearing else null,
+                            hasFix = true,
+                        )
+                    }
+                    @Deprecated("Deprecated in Java")
+                    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+                    override fun onProviderEnabled(provider: String) = Unit
+                    override fun onProviderDisabled(provider: String) {
+                        lastFixMs = 0L
+                        state.value = GpsDrive()
+                    }
+                }
+                val ok = runCatching {
+                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, listener, Looper.getMainLooper())
+                }.isSuccess
+                onDispose {
+                    if (ok) runCatching { lm.removeUpdates(listener) }
+                    lastFixMs = 0L
+                    state.value = GpsDrive()
+                }
+            }
+        }
+    }
+    LaunchedEffect(enabled, permissionGranted) {
+        if (!enabled || !permissionGranted) {
+            lastFixMs = 0L
+            return@LaunchedEffect
+        }
+        while (true) {
+            delay(1_000L)
+            val last = lastFixMs
+            if (state.value.hasFix && last > 0L && SystemClock.elapsedRealtime() - last > GPS_FIX_TTL_MS) {
+                lastFixMs = 0L
+                state.value = GpsDrive()
+            }
+        }
+    }
+    return state.value
+}
 
 /**
  * The phone's GPS speed in km/h, or null when there is no fix or no location permission. Registers
