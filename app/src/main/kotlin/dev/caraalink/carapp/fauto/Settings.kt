@@ -157,6 +157,11 @@ class Settings(context: Context) {
         get() = prefs.getString("car_style", STYLE_MIDNIGHT) ?: STYLE_MIDNIGHT
         set(v) = prefs.edit { putString("car_style", v) }
 
+    /** Spatial Glass frost: 0 = Clear (existing look) … 1 = matte/frosted glass. */
+    var spatialGlassFrost: Float
+        get() = prefs.getFloat(SPATIAL_GLASS_FROST, SPATIAL_GLASS_DEFAULT).coerceIn(0f, 1f)
+        set(v) = prefs.edit { putFloat(SPATIAL_GLASS_FROST, v.coerceIn(0f, 1f)) }
+
     /**
      * The car screen is Classic-only: any previously stored layout choice is forgotten, and
      * existing installs with another layout resolve to [LAYOUT_CLASSIC].
@@ -496,6 +501,9 @@ class Settings(context: Context) {
          * Tinted dark glass at night and Light glass by day.
          */
         const val STYLE_SPATIAL = "spatial"
+        /** Spatial Glass frost preference key; stored 0 (clear) … 1 (matte/frosted). */
+        const val SPATIAL_GLASS_FROST = "spatial_glass_frost"
+        const val SPATIAL_GLASS_DEFAULT = 0f
         // Color themes ported from AARE 1.6.0's built-in styles.
         const val STYLE_ANDROID_AUTO = "android_auto"
         const val STYLE_ANDROID_AUTO_2019 = "android_auto_2019"

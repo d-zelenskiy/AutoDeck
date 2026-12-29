@@ -407,7 +407,12 @@ private fun rememberSpatialHost(state: CarUiState): SpatialHost {
     } else {
         SpatialDrive(speedKmh = gps.speedKmh, bearingDeg = gps.bearingDeg, hasFix = gps.hasFix)
     }
-    val map = rememberSpatialMapState(route = route, drive = drive, dark = state.night)
+    val map = rememberSpatialMapState(
+        route = route,
+        drive = drive,
+        dark = state.night,
+        frost = state.spatialGlassFrost,
+    )
     return remember(map) { SpatialHost(map) }
 }
 
@@ -422,7 +427,9 @@ internal fun HybridShell(
     tripIcon: @Composable (CarIcon, Color, String?, Int) -> Unit = { _, _, _, _ -> },
 ) {
     val spatial = state.shellStyle == Settings.STYLE_SPATIAL
-    val spatialTokens = remember(state.night) { SpatialGlassTokens.forMode(state.night) }
+    val spatialTokens = remember(state.night, state.spatialGlassFrost) {
+        SpatialGlassTokens.forMode(state.night, state.spatialGlassFrost)
+    }
     val palette = remember(state.shellStyle, state.night) {
         val p = paletteFor(state.shellStyle, state.night)
         // Spatial Glass uses its own palettes verbatim; other themes keep Classic contrast tuning.
@@ -439,7 +446,9 @@ internal fun HybridShell(
         if (spatial) p else p.forClassic()
     }
     val barPalette = if (state.darkBar) darkBars else palette
-    val barTokens = if (state.darkBar) SpatialGlassTokens.Tinted else spatialTokens
+    val barTokens = remember(state.darkBar, spatialTokens, state.spatialGlassFrost) {
+        if (state.darkBar) SpatialGlassTokens.forMode(true, state.spatialGlassFrost) else spatialTokens
+    }
     val spatialSkin = remember(spatialHost, spatialTokens) {
         spatialHost?.let { SpatialSkin(spatialTokens, it.map) }
     }

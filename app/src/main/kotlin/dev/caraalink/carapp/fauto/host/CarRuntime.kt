@@ -332,6 +332,7 @@ class CarRuntime(
         ui.shellLayout = settings.carLayout
         ui.iconShape = settings.iconShape
         ui.darkBar = settings.darkBar
+        ui.spatialGlassFrost = settings.spatialGlassFrost
         val wallpaper = settings.wallpaper
         if (wallpaper != ui.wallpaper || (wallpaper == Settings.WALLPAPER_CUSTOM && ui.wallpaperImage == null)) {
             ui.wallpaper = wallpaper
@@ -355,7 +356,7 @@ class CarRuntime(
 
     private val settingsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
-            "car_theme", "rail_position", "rail_auto_hide", "car_style", "car_layout", "dark_bar", "ignore_driving", "home_map_music_default", "music_widget_size", "icon_shape" -> main.post { applyScreenSettings() }
+            "car_theme", "rail_position", "rail_auto_hide", "car_style", "car_layout", "dark_bar", "ignore_driving", "home_map_music_default", "music_widget_size", "icon_shape", "spatial_glass_frost" -> main.post { applyScreenSettings() }
             "wallpaper" -> main.post { ui.wallpaper = ""; applyScreenSettings() }
             // Apps shown or hidden, reordered or preferred on the map card: apply from the cached
             // scan at once instead of querying the package manager again.

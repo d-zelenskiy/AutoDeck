@@ -701,6 +701,14 @@
     <string name="setup_style_retro">Ретро</string>
     <string name="setup_style_spatial">Пространственное стекло</string>
     <string name="setup_style_spatial_hint">Тёмные цвета — тонированное стекло; светлые — светлое стекло.</string>
+    <string name="setup_spatial_glass">Материал стекла</string>
+    <string name="setup_spatial_glass_sub">Прозрачное пропускает фон. Матовое размывает его и сохраняет текст читаемым.</string>
+    <string name="setup_spatial_glass_clear">Прозрачное</string>
+    <string name="setup_spatial_glass_light">Лёгкое</string>
+    <string name="setup_spatial_glass_medium">Среднее</string>
+    <string name="setup_spatial_glass_dense">Плотное</string>
+    <string name="setup_spatial_glass_frosted">Матовое</string>
+    <string name="setup_spatial_glass_ends">Прозрачное — Матовое</string>
     <string name="strada_my_vehicle">Мой автомобиль</string>
     <string name="strada_add_photo_hint">Добавьте фото автомобиля в разделе «Настроить»</string>
     <string name="strada_speed">Скорость</string>

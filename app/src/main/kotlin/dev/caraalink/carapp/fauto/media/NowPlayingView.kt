@@ -1067,7 +1067,14 @@ private fun ActionOverflowPanel(hub: DefaultMediaHub, actions: List<PlayerAction
     val skin = LocalSpatialSkin.current
     BackHandler(enabled = true) { onDismiss() }
     val dimColor = if (skin != null) {
-        if (skin.tokens.dark) Color(0xFF070A10).copy(alpha = 0.45f) else Color(0xFF0B1220).copy(alpha = 0.25f)
+        val tokens = skin.tokens
+        // Derive from the translucent tokens so the frost setting also deepens the dim scrim;
+        // at frost 0 this matches the previous 0.45 / 0.25 alphas exactly.
+        if (tokens.dark) {
+            tokens.appScrim.copy(alpha = tokens.appScrim.alpha * (0.45f / 0.88f))
+        } else {
+            tokens.ink.copy(alpha = tokens.ink.alpha * 0.25f * (tokens.appScrim.alpha / 0.90f))
+        }
     } else {
         Color.Black.copy(alpha = 0.28f)
     }

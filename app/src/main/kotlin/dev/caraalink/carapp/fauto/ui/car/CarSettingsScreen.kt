@@ -64,6 +64,7 @@ import dev.caraalink.R
 import dev.caraalink.carapp.fauto.Settings
 import dev.caraalink.carapp.fauto.host.CarRuntime
 import dev.caraalink.carapp.fauto.ui.theme.LocalCarIconShape
+import kotlin.math.roundToInt
 
 /**
  * The car's own settings app, one shared screen for every shell. The surrounding shell supplies
@@ -243,6 +244,7 @@ private class CarSettingsState(settings: Settings) {
     var theme by mutableStateOf(settings.carTheme)
     var rail by mutableStateOf(railChoiceValue(settings))
     var style by mutableStateOf(settings.carStyle)
+    var glassFrost by mutableStateOf(settings.spatialGlassFrost)
     var banners by mutableStateOf(settings.messageBanners)
     var aloud by mutableStateOf(settings.readMessagesAloud)
     var audio by mutableStateOf(settings.carAudio)
@@ -466,6 +468,18 @@ internal fun CarSettingCard(
             content()
         }
     }
+}
+
+@Composable
+private fun spatialGlassPresetLabel(frost: Float): String {
+    val res = when ((frost * 4f).roundToInt().coerceIn(0, 4)) {
+        0 -> R.string.setup_spatial_glass_clear
+        1 -> R.string.setup_spatial_glass_light
+        2 -> R.string.setup_spatial_glass_medium
+        3 -> R.string.setup_spatial_glass_dense
+        else -> R.string.setup_spatial_glass_frosted
+    }
+    return stringResource(res)
 }
 
 /** Supporting prose: wraps fully, never ellipsized. */
@@ -694,6 +708,20 @@ private fun SectionCards(
                             null
                         },
                     ) { state.style = it; settings.carStyle = it }
+                    if (state.style == Settings.STYLE_SPATIAL) {
+                        val frostIndex = (state.glassFrost * 4f).roundToInt().coerceIn(0, 4)
+                        CarSlider(
+                            label = stringResource(R.string.setup_spatial_glass),
+                            value = frostIndex.toFloat(),
+                            range = 0f..4f,
+                            step = 1f,
+                            valueText = spatialGlassPresetLabel(state.glassFrost),
+                            supporting = stringResource(R.string.setup_spatial_glass_sub),
+                            endpoints = stringResource(R.string.setup_spatial_glass_ends),
+                            onValueChange = { state.glassFrost = (it / 4f).coerceIn(0f, 1f) },
+                            onValueChangeFinished = { settings.spatialGlassFrost = state.glassFrost },
+                        )
+                    }
                 }
             }
             if (caps.icons) {

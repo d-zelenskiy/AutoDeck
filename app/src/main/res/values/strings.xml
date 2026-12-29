@@ -704,6 +704,14 @@
     <string name="setup_style_retro">Retro</string>
     <string name="setup_style_spatial">Spatial Glass</string>
     <string name="setup_style_spatial_hint">Dark colors pick tinted glass; light colors pick light glass.</string>
+    <string name="setup_spatial_glass">Glass material</string>
+    <string name="setup_spatial_glass_sub">Clear lets the backdrop show through. Frosted blurs it and keeps text easy to read.</string>
+    <string name="setup_spatial_glass_clear">Clear</string>
+    <string name="setup_spatial_glass_light">Light</string>
+    <string name="setup_spatial_glass_medium">Medium</string>
+    <string name="setup_spatial_glass_dense">Dense</string>
+    <string name="setup_spatial_glass_frosted">Frosted</string>
+    <string name="setup_spatial_glass_ends">Clear — Frosted</string>
     <string name="strada_my_vehicle">My vehicle</string>
     <string name="strada_add_photo_hint">Add a photo of your vehicle in Customize</string>
     <string name="strada_speed">Speed</string>

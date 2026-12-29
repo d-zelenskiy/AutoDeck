@@ -151,8 +151,7 @@ internal fun duskChrome(p: HybridPalette, cardRadius: Dp, gutter: Dp): CarSettin
 
 /** Spatial Glass (HybridShell): translucent-safe cards and chips over the shell's app scrim. */
 internal fun spatialChrome(p: HybridPalette, tokens: SpatialTokens, cardRadius: Dp, gutter: Dp): CarSettingsChrome = CarSettingsChrome(
-    // Tinted #12161E @0.74 / Light #FFFFFF @0.66: translucent glass safe over the lighter screen scrim.
-    cardFill = if (tokens.dark) Color(0xFF12161E).copy(alpha = 0.74f) else Color(0xFFFFFFFF).copy(alpha = 0.66f),
+    cardFill = tokens.settingsFill,
     cardBorder = tokens.rimColors.first(),
     tileFill = tokens.chipFill,
     tileBorder = p.line,

@@ -72,6 +72,10 @@ data class SpatialTokens(
     val radiusInner: Dp = 18.dp,
     val radiusPill: Dp = 999.dp,
     val blurRadius: Dp = 32.dp,
+    /** Frost amount this token set was generated for: 0 = Clear … 1 = matte/frosted. */
+    val frost: Float = 0f,
+    /** Card/chrome fill used by the car settings screen (token-derived instead of hard-coded). */
+    val settingsFill: Color = fill,
 )
 
 object SpatialGlassTokens {
@@ -84,6 +88,7 @@ object SpatialGlassTokens {
         appScrim = Color(0xFF070A10).copy(alpha = 0.88f),
         screenScrim = Color(0xFF070A10).copy(alpha = 0.48f),
         sheetFill = Color(0xFF12161E).copy(alpha = 0.96f),
+        settingsFill = Color(0xFF12161E).copy(alpha = 0.74f),
         tabScrim = Color.Black.copy(alpha = 0.35f),
         chipFill = Color.White.copy(alpha = 0.08f),
         chipActive = Color.White.copy(alpha = 0.24f),
@@ -113,6 +118,7 @@ object SpatialGlassTokens {
         appScrim = Color(0xFFF2F8FD).copy(alpha = 0.90f),
         screenScrim = Color(0xFFF2F8FD).copy(alpha = 0.55f),
         sheetFill = Color(0xFFF2F8FD).copy(alpha = 0.96f),
+        settingsFill = Color.White.copy(alpha = 0.66f),
         tabScrim = Color.White.copy(alpha = 0.25f),
         chipFill = Color.White.copy(alpha = 0.40f),
         chipActive = Color.White.copy(alpha = 0.65f),
@@ -133,8 +139,105 @@ object SpatialGlassTokens {
         shadowBlur = 20.dp,
     )
 
-    fun forMode(dark: Boolean): SpatialTokens = if (dark) Tinted else Light
+    private val TintedMatte = Tinted.copy(
+        fill = Color(0xFF12161E).copy(alpha = 0.82f),
+        orbiterFill = Color(0xFF12161E).copy(alpha = 0.88f),
+        navCardFill = Color(0xFF12161E).copy(alpha = 0.84f),
+        mapFill = Color(0xFF12161E).copy(alpha = 0.52f),
+        appScrim = Color(0xFF070A10).copy(alpha = 0.94f),
+        screenScrim = Color(0xFF070A10).copy(alpha = 0.64f),
+        sheetFill = Color(0xFF12161E).copy(alpha = 0.98f),
+        settingsFill = Color(0xFF12161E).copy(alpha = 0.90f),
+        tabScrim = Color.Black.copy(alpha = 0.43f),
+        chipFill = Color.White.copy(alpha = 0.14f),
+        chipActive = Color.White.copy(alpha = 0.34f),
+        rimColors = listOf(
+            Color.White.copy(alpha = 0.46f),
+            Color.Transparent,
+            Color.White.copy(alpha = 0.10f),
+        ),
+        rimFlash = Color.White.copy(alpha = 0.45f),
+        topHighlight = Color.White.copy(alpha = 0.08f),
+        shadowColor = Color.Black.copy(alpha = 0.42f),
+        shadowOffsetY = 10.dp,
+        shadowBlur = 32.dp,
+        frost = 1f,
+    )
+
+    private val LightMatte = Light.copy(
+        fill = Color.White.copy(alpha = 0.68f),
+        orbiterFill = Color.White.copy(alpha = 0.78f),
+        // Clear base is 0.24; matte target 0.68 (linear midpoint 0.46) to keep f=0 identical.
+        navCardFill = Color.White.copy(alpha = 0.68f),
+        mapFill = Color.White.copy(alpha = 0.54f),
+        appScrim = Color(0xFFF2F8FD).copy(alpha = 0.94f),
+        screenScrim = Color(0xFFF2F8FD).copy(alpha = 0.73f),
+        sheetFill = Color(0xFFF2F8FD).copy(alpha = 0.98f),
+        settingsFill = Color.White.copy(alpha = 0.82f),
+        tabScrim = Color.White.copy(alpha = 0.33f),
+        chipFill = Color.White.copy(alpha = 0.76f),
+        chipActive = Color.White.copy(alpha = 0.90f),
+        rimColors = listOf(
+            Color.White.copy(alpha = 0.76f),
+            Color.Transparent,
+            Color.White.copy(alpha = 0.22f),
+        ),
+        rimFlash = Color.White.copy(alpha = 0.60f),
+        topHighlight = Color.White.copy(alpha = 0.30f),
+        shadowColor = Color.Black.copy(alpha = 0.24f),
+        shadowOffsetY = 6.dp,
+        shadowBlur = 24.dp,
+        frost = 1f,
+    )
+
+    /** Linear Clear↔Matte interpolation; frost = 0 returns the existing Tinted/Light object. */
+    fun forMode(dark: Boolean, frost: Float = 0f): SpatialTokens {
+        val t = frost.coerceIn(0f, 1f)
+        val base = if (dark) Tinted else Light
+        if (t <= 0f) return base
+        val matte = if (dark) TintedMatte else LightMatte
+        if (t >= 1f) return matte
+        return lerpTokens(base, matte, t)
+    }
 }
+
+private fun lerpColor(a: Color, b: Color, t: Float): Color = Color(
+    red = a.red + (b.red - a.red) * t,
+    green = a.green + (b.green - a.green) * t,
+    blue = a.blue + (b.blue - a.blue) * t,
+    alpha = a.alpha + (b.alpha - a.alpha) * t,
+)
+
+private fun lerpTokens(a: SpatialTokens, b: SpatialTokens, t: Float): SpatialTokens = SpatialTokens(
+    dark = a.dark,
+    fill = lerpColor(a.fill, b.fill, t),
+    orbiterFill = lerpColor(a.orbiterFill, b.orbiterFill, t),
+    navCardFill = lerpColor(a.navCardFill, b.navCardFill, t),
+    mapFill = lerpColor(a.mapFill, b.mapFill, t),
+    appScrim = lerpColor(a.appScrim, b.appScrim, t),
+    screenScrim = lerpColor(a.screenScrim, b.screenScrim, t),
+    sheetFill = lerpColor(a.sheetFill, b.sheetFill, t),
+    settingsFill = lerpColor(a.settingsFill, b.settingsFill, t),
+    tabScrim = lerpColor(a.tabScrim, b.tabScrim, t),
+    chipFill = lerpColor(a.chipFill, b.chipFill, t),
+    chipActive = lerpColor(a.chipActive, b.chipActive, t),
+    ink = a.ink,
+    inkSecondary = a.inkSecondary,
+    accent = a.accent,
+    onAccent = a.onAccent,
+    error = a.error,
+    rimColors = a.rimColors.indices.map { lerpColor(a.rimColors[it], b.rimColors[it], t) },
+    rimFlash = lerpColor(a.rimFlash, b.rimFlash, t),
+    topHighlight = lerpColor(a.topHighlight, b.topHighlight, t),
+    shadowColor = lerpColor(a.shadowColor, b.shadowColor, t),
+    shadowOffsetY = (a.shadowOffsetY.value + (b.shadowOffsetY.value - a.shadowOffsetY.value) * t).dp,
+    shadowBlur = (a.shadowBlur.value + (b.shadowBlur.value - a.shadowBlur.value) * t).dp,
+    radiusOuter = a.radiusOuter,
+    radiusInner = a.radiusInner,
+    radiusPill = a.radiusPill,
+    blurRadius = a.blurRadius,
+    frost = t,
+)
 
 /**
  * Liquid Glass surface: translucent tint, low-res backdrop sampling matched to this card's
@@ -352,7 +455,7 @@ private fun DrawScope.drawGlassContent(
     cache: GlassDrawCache,
 ) {
     // 1. Low-res map snapshot sample matching the card's rectangle in root coordinates.
-    val image = backdrop?.snapshot
+    val image = backdrop?.glassSnapshot ?: backdrop?.snapshot
     val root = backdrop?.rootBounds
     if (image != null && root != null && root.width > 0f && root.height > 0f &&
         bounds.width > 0f && bounds.height > 0f

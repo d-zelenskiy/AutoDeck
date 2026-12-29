@@ -153,6 +153,8 @@ class CarUiState {
     var homeMapMusicDefault by mutableStateOf(false)
     /** How much of Dusk Home's Map + Music row the music card takes, 0..1 (a setting). */
     var musicWidgetSize by mutableStateOf(0.5f)
+    /** Spatial Glass frost: 0 = Clear … 1 = matte/frosted. */
+    var spatialGlassFrost by mutableStateOf(0f)
 
     fun app(id: String?): CarAppEntry? = apps.firstOrNull { it.id == id }
 }

@@ -3,11 +3,16 @@ package dev.caraalink.ui.theme.spatial
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color as AColor
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Paint as APaint
 import android.graphics.Path
 import android.graphics.RadialGradient
+import android.graphics.Rect
 import android.graphics.Shader
+import android.os.SystemClock
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -19,8 +24,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Rect as ComposeRect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -30,11 +36,13 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /** Maneuver family of the active route, mapped from a navigation app's maneuver type by the shell. */
 enum class SpatialTurn {
@@ -81,81 +89,137 @@ internal fun spatialCropMapping(
 }
 
 /**
- * Shared Spatial Glass backdrop state: the low-res procedural map image plus its root bounds.
- * Glass surfaces sample the matching sub-rect of [snapshot] for the frosted look.
+ * Shared Spatial Glass backdrop state: the low-res ambient depth-field image plus its root
+ * bounds. Glass surfaces sample [glassSnapshot] (a frosted mip when frost > 0, else [snapshot]).
  */
 class SpatialMapState {
     var snapshot by mutableStateOf<ImageBitmap?>(null)
-    var rootBounds by mutableStateOf(Rect.Zero)
+    var glassSnapshot by mutableStateOf<ImageBitmap?>(null)
+    var rootBounds by mutableStateOf(ComposeRect.Zero)
     var hasGps by mutableStateOf(false)
     var navActive by mutableStateOf(false)
     var bearingDeg: Float? = null
     var speedKmh: Float? = null
 }
 
+private data class SpatialInputKey(
+    val routeActive: Boolean,
+    val turn: SpatialTurn,
+    val speedKmh: Float?,
+    val bearingDeg: Float?,
+    val hasFix: Boolean,
+    val dark: Boolean,
+    val frost: Float,
+)
+
+private fun inputKey(route: SpatialRoute, drive: SpatialDrive, dark: Boolean, frost: Float): SpatialInputKey {
+    val hasFix = drive.hasFix
+    return SpatialInputKey(
+        routeActive = route.active,
+        turn = route.turn,
+        // Ignore raw speed/bearing while there is no GPS fix: stale/irrelevant values must not
+        // wake the renderer from its idle suspension.
+        speedKmh = if (hasFix) drive.speedKmh else null,
+        bearingDeg = if (hasFix) drive.bearingDeg else null,
+        hasFix = hasFix,
+        dark = dark,
+        frost = frost.coerceIn(0f, 1f),
+    )
+}
+
+/** Target frame intervals: 30 fps normal, 24 fps adaptive fallback. */
+private const val FRAME_NANOS_30 = 33_333_333L
+private const val FRAME_NANOS_24 = 41_666_667L
+
 /**
- * Generates a stylized 3D-perspective city map into a low-res bitmap. Real GPS speed/bearing drive
- * motion and the ego arrow; [route] drives the route when a real navigation session is active.
- * Without GPS/route the static fallback city is shown (no fabricated route, POIs or speed limits).
- * Motion renders at ~9 fps only while actually moving; otherwise a frame is rendered only when the
- * visible state key changes (stationary bearing jitter is ignored), so an idle backdrop costs no
- * bitmap work. Two ARGB buffers are reused and swapped so Compose never reads a bitmap that is
- * being redrawn into.
+ * Ambient Depth Field backdrop: real GPS speed/bearing drive smooth grid motion and the ego
+ * marker; [route] drives the route ribbon only when a real navigation session is active.
+ * Idle renders one static frame and suspends until an input changes; moving renders at 30 fps
+ * (24 fps adaptive fallback) and frost changes only rebuild the shared glass mip.
  */
 @Composable
 fun rememberSpatialMapState(
     route: SpatialRoute,
     drive: SpatialDrive,
     dark: Boolean,
+    frost: Float = 0f,
 ): SpatialMapState {
     val state = remember { SpatialMapState() }
     val renderer = remember { SpatialMapRenderer() }
     val currentRoute = rememberUpdatedState(route)
     val currentDrive = rememberUpdatedState(drive)
     val currentDark = rememberUpdatedState(dark)
+    val currentFrost = rememberUpdatedState(frost)
 
     LaunchedEffect(Unit) {
-        var tick = 0L
-        var lastStaticKey: String? = null
-        while (true) {
+        val frameDurations = FloatArray(20)
+        var durationIndex = 0
+        var durationCount = 0
+        var wake = true
+        var wasActive = false
+        while (isActive) {
             val routeNow = currentRoute.value
             val driveNow = currentDrive.value
             val darkNow = currentDark.value
-            val gps = driveNow.hasFix
-            val navActive = routeNow.active
-            val turn = routeNow.turn
-            val speedBucket = ((driveNow.speedKmh ?: 0f) / 3f).roundToInt()
-            val moving = speedBucket > 0 && gps
-            // Ignore bearing-only jitter while stationary: the static key changes only on real state.
-            val staticKey = buildString {
-                append(darkNow).append('|').append(gps).append('|').append(navActive).append('|').append(turn)
-                if (!moving) append('|').append(speedBucket)
+            val frostNow = currentFrost.value.coerceIn(0f, 1f)
+            val fromIdle = wake
+            val frameStart = SystemClock.elapsedRealtimeNanos()
+            val activeNow = withContext(Dispatchers.Default) {
+                renderer.renderFrame(
+                    nowNanos = frameStart,
+                    resetClock = wake,
+                    continuous = !fromIdle,
+                    dark = darkNow,
+                    frost = frostNow,
+                    hasGps = driveNow.hasFix,
+                    speedKmh = driveNow.speedKmh,
+                    bearingDeg = driveNow.bearingDeg,
+                    routeActive = routeNow.active,
+                    turn = routeNow.turn,
+                )
             }
-            val shouldRender = moving || staticKey != lastStaticKey
-            if (shouldRender) {
-                if (!moving) tick = 0
-                val frameTick = if (moving) tick else 0L
-                val frame = withContext(Dispatchers.Default) {
-                    renderer.render(
-                        dark = darkNow,
-                        hasGps = gps,
-                        bearingDeg = driveNow.bearingDeg,
-                        routeActive = navActive,
-                        turn = turn,
-                        tick = frameTick,
-                        moving = moving,
-                    )
+            state.hasGps = driveNow.hasFix
+            state.navActive = routeNow.active
+            state.bearingDeg = driveNow.bearingDeg
+            state.speedKmh = driveNow.speedKmh
+            // Publish both images together; the renderer guarantees the glass image is never
+            // stale when the loop is about to suspend (final/idle frames flush the mip).
+            renderer.frameImage?.let { state.snapshot = it }
+            renderer.glassImage?.let { state.glassSnapshot = it }
+            // Measure render + publish/copy together; adaptive fallback sees real frame cost.
+            val frameEnd = SystemClock.elapsedRealtimeNanos()
+            val durationMs = (frameEnd - frameStart) / 1_000_000f
+
+            if (activeNow) {
+                // Start a fresh timing window when entering active; stale idle/spike samples
+                // must not pin the fallback 24 fps interval after becoming active again.
+                if (!wasActive) {
+                    durationIndex = 0
+                    durationCount = 0
                 }
-                state.hasGps = gps
-                state.navActive = navActive
-                state.bearingDeg = driveNow.bearingDeg
-                state.speedKmh = driveNow.speedKmh
-                state.snapshot = frame
-                lastStaticKey = staticKey
-                if (moving) tick++
+                frameDurations[durationIndex] = durationMs
+                durationIndex = (durationIndex + 1) % frameDurations.size
+                if (durationCount < frameDurations.size) durationCount++
+                var over12 = 0
+                for (i in 0 until durationCount) if (frameDurations[i] > 12f) over12++
+                val interval = if (durationCount >= 10 && over12 >= 2) FRAME_NANOS_24 else FRAME_NANOS_30
+                val nextFrame = frameStart + interval
+                val now = SystemClock.elapsedRealtimeNanos()
+                if (nextFrame > now) delay(((nextFrame - now) / 1_000_000L).coerceAtLeast(0L))
+                wake = false
+            } else {
+                wake = true
+                val key = inputKey(routeNow, driveNow, darkNow, frostNow)
+                snapshotFlow {
+                    inputKey(
+                        currentRoute.value,
+                        currentDrive.value,
+                        currentDark.value,
+                        currentFrost.value.coerceIn(0f, 1f),
+                    )
+                }.first { it != key }
             }
-            // ~9 fps only while moving; idle polls state changes at 2.5 Hz with no rendering.
-            delay(if (moving) 110L else 400L)
+            wasActive = activeNow
         }
     }
     return state
@@ -197,387 +261,534 @@ fun SpatialMapBackdrop(
 
 private fun Int.toCompose() = androidx.compose.ui.graphics.Color(this)
 
-private const val MAP_W = 320
-private const val MAP_H = 180
+private const val MAP_W = 512
+private const val MAP_H = 288
+private const val HORIZON_FRAC = 0.36f
+private const val START_KMH = 0.8f
+private const val FADE_FULL_KMH = 2.5f
+private const val SPEED_TAU_S = 0.35f
+private const val BEARING_TAU_S = 0.45f
+private const val RUNG_METERS = 12f
+private const val ROUTE_FADE_S = 0.25f
+private const val BEND_EASE_S = 0.45f
+
+// Renderer implementation is appended below.
 
 /**
- * Double-buffered low-res map renderer. Draws into the back buffer while Compose may still be
- * reading the published front buffer, then swaps; the Canvas/Paint/path objects are reused.
+ * Triple-buffered 512x288 Ambient Depth Field renderer. Renders on Dispatchers.Default, owns
+ * time-based motion smoothing, pre-renders static sky/ground/glow/haze per mode, preallocates
+ * all Paints/Paths/shaders/bitmaps, and maintains one shared frosted mip triple for glass sampling.
+ *
+ * Three buffers per stream are enough at 30 fps: each frame writes a buffer different from the
+ * last two published ones, so the currently displayed buffer and the one before it are never
+ * mutated; a published frame only becomes writable again after two newer frames have been
+ * produced (~67 ms at 30 fps), comfortably past one Compose/RenderThread frame.
  */
 private class SpatialMapRenderer {
-    private val bitmaps = Array(2) { Bitmap.createBitmap(MAP_W, MAP_H, Bitmap.Config.ARGB_8888) }
-    private val canvases = Array(2) { Canvas(bitmaps[it]) }
-    private val images = Array(2) { bitmaps[it].asImageBitmap() }
-    private val paint = APaint(APaint.ANTI_ALIAS_FLAG)
-    private val stroke = APaint(APaint.ANTI_ALIAS_FLAG).apply {
+    private val egoX = MAP_W * 0.5f
+    private val egoY = MAP_H * 0.84f
+
+    private val bitmaps = Array(3) { Bitmap.createBitmap(MAP_W, MAP_H, Bitmap.Config.ARGB_8888) }
+    private val canvases = Array(3) { Canvas(bitmaps[it]) }
+    private val images = Array(3) { bitmaps[it].asImageBitmap() }
+    private var baseWrite = 0
+    private var lastBasePublished = -1
+    private var prevBasePublished = -1
+    private var glassContentDirty = false
+
+    private val staticBitmap = Bitmap.createBitmap(MAP_W, MAP_H, Bitmap.Config.ARGB_8888)
+    private val staticCanvas = Canvas(staticBitmap)
+    private val fillPaint = APaint(APaint.ANTI_ALIAS_FLAG)
+    private val strokePaint = APaint(APaint.ANTI_ALIAS_FLAG).apply {
         style = APaint.Style.STROKE
         strokeCap = APaint.Cap.ROUND
+        strokeJoin = APaint.Join.ROUND
     }
-    private var back = 0
+    private val routePath = Path()
+    private val egoArrowPath = Path().apply {
+        moveTo(egoX, egoY - 13f)
+        lineTo(egoX + 8.8f, egoY + 9.6f)
+        lineTo(egoX, egoY + 4.6f)
+        lineTo(egoX - 8.8f, egoY + 9.6f)
+        close()
+    }
 
-    fun render(
+    private var modeDark: Boolean? = null
+    private var gridShader: Shader? = null
+    private var railShader: Shader? = null
+    private var vignetteShader: Shader? = null
+    private var egoHaloShader: Shader? = null
+    private var gridColor = 0
+    private var accentColor = 0
+    private var markerFillColor = 0
+    private var markerOutlineColor = 0
+    private var rungLowAlpha = 0f
+    private var rungHighAlpha = 0f
+    private var routeGlowAlpha = 0f
+    private var routeMainAlpha = 0f
+    private var routeCoreAlpha = 0f
+
+    /** Shared frosted glass mip triple, reallocated only when frost level changes. */
+    private var mipLevel = -1
+    private var mipBitmaps: Array<Bitmap>? = null
+    private var mipCanvases: Array<Canvas>? = null
+    private var mipImages: Array<ImageBitmap>? = null
+    private var mipDst: Rect? = null
+    private var mipWrite = 0
+    private var lastMipPublished = -1
+    private var prevMipPublished = -1
+    private var glassPublishCounter = 0
+    private val mipPaint = APaint(APaint.ANTI_ALIAS_FLAG or APaint.FILTER_BITMAP_FLAG).apply {
+        colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(1f - 0.28f) })
+    }
+
+    var frameImage: ImageBitmap? = null
+        private set
+    var glassImage: ImageBitmap? = null
+        private set
+
+    // Motion/animation state (monotonic time).
+    private var lastNowNanos = 0L
+    private var smoothedSpeedKmh = 0f
+    private var moving = false
+    private var travelPhase = 0f
+    private var smoothedBearing: Float? = null
+    private var routeAlpha = 0f
+    private var routeBend = 0f
+    private var routeBendStart = 0f
+    private var routeBendTarget = 0f
+    private var routeBendElapsed = BEND_EASE_S
+
+    fun renderFrame(
+        nowNanos: Long,
+        resetClock: Boolean,
+        continuous: Boolean,
         dark: Boolean,
+        frost: Float,
         hasGps: Boolean,
+        speedKmh: Float?,
         bearingDeg: Float?,
         routeActive: Boolean,
         turn: SpatialTurn,
-        tick: Long,
-        moving: Boolean,
-    ): ImageBitmap {
-        val index = back
-        val bmp = bitmaps[index]
+    ): Boolean {
+        if (modeDark != dark) applyMode(dark)
+        val dt = if (resetClock || lastNowNanos == 0L) {
+            0f
+        } else {
+            ((nowNanos - lastNowNanos) / 1_000_000_000.0).toFloat().coerceIn(0f, 0.1f)
+        }
+        lastNowNanos = nowNanos
+
+        // Speed smoothing (tau 0.35 s), start > 0.8 km/h, fade in 0.8–2.5 km/h, stop <= 0.8.
+        val targetSpeed = if (hasGps) (speedKmh ?: 0f).coerceAtLeast(0f) else 0f
+        if (dt > 0f) {
+            val factor = 1f - exp(-dt / SPEED_TAU_S)
+            smoothedSpeedKmh += (targetSpeed - smoothedSpeedKmh) * factor
+        }
+        if (abs(targetSpeed - smoothedSpeedKmh) < 0.05f) smoothedSpeedKmh = targetSpeed
+        if (!hasGps) {
+            moving = false
+        } else if (!moving) {
+            if (smoothedSpeedKmh > START_KMH) moving = true
+        } else if (smoothedSpeedKmh <= START_KMH) {
+            moving = false
+        }
+        // When stopped and the target is at/below the start threshold no visual motion is
+        // possible: snap the smoothed speed so parked GPS noise cannot keep the loop awake.
+        if (!moving && targetSpeed <= START_KMH) {
+            smoothedSpeedKmh = targetSpeed
+        }
+        val speedSettling = abs(targetSpeed - smoothedSpeedKmh) > 0.05f
+        // Smoothing is only a visual reason to render while starting from rest above the
+        // threshold or while already moving; sub-threshold noise draws identical frames.
+        val startSettling = !moving && hasGps && targetSpeed > START_KMH && speedSettling
+        val motionGain = if (moving) {
+            ((smoothedSpeedKmh - START_KMH) / (FADE_FULL_KMH - START_KMH)).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val effectiveMps = if (moving) (smoothedSpeedKmh / 3.6f) * motionGain else 0f
+        if (dt > 0f && effectiveMps > 0f) {
+            travelPhase += effectiveMps * dt / RUNG_METERS
+            travelPhase -= floor(travelPhase)
+        }
+        val motionActive = moving && (effectiveMps > 0.0005f || speedSettling)
+
+        // Bearing shortest-arc smoothing (tau 0.45 s), wrap-safe.
+        val rawBearing = if (hasGps) bearingDeg else null
+        if (rawBearing == null) smoothedBearing = null
+        var bearingSettling = false
+        if (rawBearing != null) {
+            val norm = normalizeDeg(rawBearing)
+            val prev = smoothedBearing
+            if (prev == null) {
+                smoothedBearing = norm
+            } else {
+                val delta = shortestDelta(norm, prev)
+                val factor = if (dt > 0f) 1f - exp(-dt / BEARING_TAU_S) else 0f
+                val remaining = delta * (1f - factor)
+                if (abs(remaining) <= 0.08f) {
+                    smoothedBearing = norm
+                } else {
+                    smoothedBearing = normalizeDeg(prev + delta * factor)
+                    bearingSettling = true
+                }
+            }
+        }
+
+        // Route alpha fade 250 ms and bend easing 450 ms (FastOutSlowInEasing).
+        val targetRouteAlpha = if (routeActive) 1f else 0f
+        if (dt > 0f && routeAlpha != targetRouteAlpha) {
+            val step = dt / ROUTE_FADE_S
+            routeAlpha = if (routeAlpha < targetRouteAlpha) minOf(targetRouteAlpha, routeAlpha + step)
+            else maxOf(targetRouteAlpha, routeAlpha - step)
+        }
+        val routeAnimating = routeAlpha != targetRouteAlpha
+        val bendTarget = routeBendFor(turn)
+        if (bendTarget != routeBendTarget) {
+            routeBendStart = routeBend
+            routeBendTarget = bendTarget
+            routeBendElapsed = 0f
+        }
+        if (routeBendElapsed < BEND_EASE_S) {
+            if (dt > 0f) routeBendElapsed = (routeBendElapsed + dt).coerceAtMost(BEND_EASE_S)
+            val eased = FastOutSlowInEasing.transform(routeBendElapsed / BEND_EASE_S)
+            routeBend = routeBendStart + (routeBendTarget - routeBendStart) * eased
+        }
+        val bendAnimating = routeBendElapsed < BEND_EASE_S
+
+        val gridBearingPhase = (smoothedBearing ?: 0f) / 360f * motionGain
+        val stillActive = motionActive || startSettling || routeAnimating || bendAnimating || bearingSettling
+
+        // Pick a triple-buffer slot that is neither the last nor the second-to-last published
+        // frame, so the buffer Compose/RenderThread may still be drawing is never mutated.
+        val index = chooseBuffer(lastBasePublished, prevBasePublished, baseWrite)
+        baseWrite = (index + 1) % 3
         val cv = canvases[index]
-        bmp.eraseColor(0)
-        drawSpatialMap(
-            cv = cv,
-            paint = paint,
-            stroke = stroke,
-            dark = dark,
-            hasGps = hasGps,
-            bearingDeg = bearingDeg,
-            routeActive = routeActive,
-            turn = turn,
-            tick = tick,
-            moving = moving,
+        drawFrame(cv, gridBearingPhase, hasGps, rawBearing != null)
+        prevBasePublished = lastBasePublished
+        lastBasePublished = index
+        val baseBitmap = bitmaps[index]
+        val baseImage = images[index]
+        frameImage = baseImage
+        // Throttle the heavy frosted mip only during consecutive active motion frames; idle
+        // one-shot renders and the final frame before sleeping always publish fresh glass.
+        updateGlass(
+            frost = frost,
+            baseBitmap = baseBitmap,
+            baseImage = baseImage,
+            allowThrottle = continuous && stillActive && moving,
+            forcePublish = !stillActive,
         )
-        back = 1 - index
-        return images[index]
+        return stillActive
+    }
+
+    private fun chooseBuffer(last: Int, prev: Int, hint: Int): Int {
+        var idx = hint % 3
+        repeat(3) {
+            if (idx != last && idx != prev) return idx
+            idx = (idx + 1) % 3
+        }
+        return hint % 3
+    }
+
+    private fun updateGlass(
+        frost: Float,
+        baseBitmap: Bitmap,
+        baseImage: ImageBitmap,
+        allowThrottle: Boolean,
+        forcePublish: Boolean,
+    ) {
+        val level = if (frost <= 0f) 0 else (frost * 4f).roundToInt().coerceIn(1, 4)
+        var levelChanged = false
+        if (level != mipLevel) {
+            mipLevel = level
+            levelChanged = true
+            glassPublishCounter = 0
+            if (level == 0) {
+                mipBitmaps = null
+                mipCanvases = null
+                mipImages = null
+                mipDst = null
+                lastMipPublished = -1
+                prevMipPublished = -1
+            } else {
+                val mw: Int
+                val mh: Int
+                when (level) {
+                    1 -> { mw = 256; mh = 144 }
+                    2 -> { mw = 160; mh = 90 }
+                    3 -> { mw = 96; mh = 54 }
+                    else -> { mw = 64; mh = 36 }
+                }
+                val bitmaps = Array(3) { Bitmap.createBitmap(mw, mh, Bitmap.Config.ARGB_8888) }
+                mipBitmaps = bitmaps
+                mipCanvases = Array(3) { Canvas(bitmaps[it]) }
+                mipImages = Array(3) { bitmaps[it].asImageBitmap() }
+                mipDst = Rect(0, 0, mw, mh)
+                mipWrite = 0
+                lastMipPublished = -1
+                prevMipPublished = -1
+            }
+        }
+        if (level == 0) {
+            glassImage = baseImage
+            glassContentDirty = false
+            glassPublishCounter = 0
+            return
+        }
+        val mipCanvases = mipCanvases ?: return
+        val mipImages = mipImages ?: return
+        val dst = mipDst ?: return
+        // Only throttle during continuous active motion for the expensive frost levels; any
+        // level change, mode/content change, idle wake or final resting frame publishes now.
+        val throttle = allowThrottle && !forcePublish && !levelChanged && !glassContentDirty && level >= 3
+        if (throttle) {
+            val parity = glassPublishCounter and 1
+            glassPublishCounter++
+            if (parity == 1) return
+        } else {
+            glassPublishCounter = 0
+        }
+        val slot = chooseBuffer(lastMipPublished, prevMipPublished, mipWrite)
+        mipWrite = (slot + 1) % 3
+        mipCanvases[slot].drawBitmap(baseBitmap, null, dst, mipPaint)
+        prevMipPublished = lastMipPublished
+        lastMipPublished = slot
+        glassImage = mipImages[slot]
+        glassContentDirty = false
+    }
+
+    private fun applyMode(dark: Boolean) {
+        modeDark = dark
+        glassContentDirty = true
+        val fw = MAP_W.toFloat()
+        val fh = MAP_H.toFloat()
+        val horizon = fh * HORIZON_FRAC
+        staticBitmap.eraseColor(0)
+
+        val skyColors: IntArray
+        val groundColors: IntArray
+        val gridColorValue: Int
+        val glowColor: Int
+        val glowAlpha: Float
+        val hazeColor: Int
+        val hazeAlpha: Float
+        val gridLow: Float
+        val gridHigh: Float
+        val railColor: Int
+        val railLow: Float
+        val railHigh: Float
+        val routeGlow: Float
+        val routeMain: Float
+        val routeCore: Float
+        val haloAlpha: Float
+        val markerFill: Int
+        val markerOutline: Int
+        val vignetteColor: Int
+        val vignetteAlpha: Float
+        if (dark) {
+            skyColors = intArrayOf(0xFF050914.toInt(), 0xFF0E1F3A.toInt(), 0xFF1B3358.toInt())
+            groundColors = intArrayOf(0xFF0B1220.toInt(), 0xFF060A12.toInt(), 0xFF04060A.toInt())
+            gridColorValue = 0xFF38BDF8.toInt()
+            glowColor = 0xFF38BDF8.toInt()
+            glowAlpha = 0.26f
+            hazeColor = 0xFF102040.toInt()
+            hazeAlpha = 0.65f
+            gridLow = 0.04f
+            gridHigh = 0.14f
+            rungLowAlpha = 0.10f
+            rungHighAlpha = 0.20f
+            railColor = 0xFF38BDF8.toInt()
+            railLow = 0.10f
+            railHigh = 0.30f
+            routeGlow = 0.22f
+            routeMain = 0.95f
+            routeCore = 0.35f
+            haloAlpha = 0.32f
+            markerFill = 0xFFFFFFFF.toInt()
+            markerOutline = 0xFF38BDF8.toInt()
+            vignetteColor = 0xFF000000.toInt()
+            vignetteAlpha = 0.55f
+        } else {
+            skyColors = intArrayOf(0xFFF2F9FF.toInt(), 0xFFDDEEFB.toInt(), 0xFFBFDCF3.toInt())
+            groundColors = intArrayOf(0xFFCDE3F6.toInt(), 0xFFE1EFFA.toInt(), 0xFFEDF6FD.toInt())
+            gridColorValue = 0xFF5E8AAE.toInt()
+            glowColor = 0xFF0A6EA8.toInt()
+            glowAlpha = 0.16f
+            hazeColor = 0xFFDCECFA.toInt()
+            hazeAlpha = 0.70f
+            gridLow = 0.06f
+            gridHigh = 0.18f
+            rungLowAlpha = 0.10f
+            rungHighAlpha = 0.22f
+            railColor = 0xFF5E8AAE.toInt()
+            railLow = 0.08f
+            railHigh = 0.22f
+            routeGlow = 0.16f
+            routeMain = 0.92f
+            routeCore = 0.70f
+            haloAlpha = 0.28f
+            markerFill = 0xFF0A6EA8.toInt()
+            markerOutline = 0xFFFFFFFF.toInt()
+            vignetteColor = 0xFF0B1220.toInt()
+            vignetteAlpha = 0.10f
+        }
+        accentColor = glowColor
+        gridColor = gridColorValue
+        markerFillColor = markerFill
+        markerOutlineColor = markerOutline
+        routeGlowAlpha = routeGlow
+        routeMainAlpha = routeMain
+        routeCoreAlpha = routeCore
+
+        fillPaint.style = APaint.Style.FILL
+        fillPaint.shader = LinearGradient(0f, 0f, 0f, horizon, skyColors, null, Shader.TileMode.CLAMP)
+        staticCanvas.drawRect(0f, 0f, fw, horizon, fillPaint)
+        fillPaint.shader = LinearGradient(0f, horizon, 0f, fh, groundColors, null, Shader.TileMode.CLAMP)
+        staticCanvas.drawRect(0f, horizon, fw, fh, fillPaint)
+        fillPaint.shader = RadialGradient(
+            fw * 0.5f, horizon, fw * 0.62f,
+            intArrayOf(withAlpha(glowColor, glowAlpha), withAlpha(glowColor, 0f)),
+            null, Shader.TileMode.CLAMP,
+        )
+        staticCanvas.drawRect(0f, horizon - fh * 0.20f, fw, horizon + fh * 0.08f, fillPaint)
+        fillPaint.shader = LinearGradient(
+            0f, horizon, 0f, horizon + fh * 0.26f,
+            intArrayOf(withAlpha(hazeColor, hazeAlpha), withAlpha(hazeColor, 0f)),
+            null, Shader.TileMode.CLAMP,
+        )
+        staticCanvas.drawRect(0f, horizon, fw, horizon + fh * 0.26f, fillPaint)
+        fillPaint.shader = null
+
+        gridShader = LinearGradient(
+            0f, horizon, 0f, fh,
+            intArrayOf(withAlpha(gridColorValue, gridLow), withAlpha(gridColorValue, gridHigh)),
+            null, Shader.TileMode.CLAMP,
+        )
+        railShader = LinearGradient(
+            0f, horizon, 0f, fh,
+            intArrayOf(withAlpha(railColor, railLow), withAlpha(railColor, railHigh)),
+            null, Shader.TileMode.CLAMP,
+        )
+        vignetteShader = RadialGradient(
+            fw * 0.5f, fh * 0.52f, fw * 0.72f,
+            intArrayOf(
+                withAlpha(vignetteColor, 0f),
+                withAlpha(vignetteColor, 0f),
+                withAlpha(vignetteColor, vignetteAlpha),
+            ),
+            floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP,
+        )
+        egoHaloShader = RadialGradient(
+            egoX, egoY, 24f,
+            intArrayOf(withAlpha(glowColor, haloAlpha), withAlpha(glowColor, 0f)),
+            null, Shader.TileMode.CLAMP,
+        )
+    }
+
+    private fun drawFrame(cv: Canvas, gridBearingPhase: Float, hasGps: Boolean, hasBearing: Boolean) {
+        val fw = MAP_W.toFloat()
+        val fh = MAP_H.toFloat()
+        val horizon = fh * HORIZON_FRAC
+        val vanX = fw * 0.5f
+        cv.drawBitmap(staticBitmap, 0f, 0f, null)
+
+        // Radial perspective grid: 15 lines, fading toward the horizon.
+        strokePaint.shader = gridShader
+        strokePaint.strokeWidth = 0.75f
+        for (i in -7..7) {
+            val bottomX = vanX + (i + gridBearingPhase) * fw * 0.10f
+            cv.drawLine(vanX, horizon, bottomX, fh, strokePaint)
+        }
+
+        // 10 horizontal rungs, quadratic spacing, scrolling by distance, alpha increases toward viewer.
+        strokePaint.shader = null
+        strokePaint.strokeWidth = 0.75f
+        for (k in 0..9) {
+            val t = (k + travelPhase) / 10f
+            val y = horizon + (fh - horizon) * t * t
+            val alpha = rungLowAlpha + (rungHighAlpha - rungLowAlpha) * t
+            strokePaint.color = withAlpha(gridColor, alpha)
+            cv.drawLine(0f, y, fw, y, strokePaint)
+        }
+
+        // Two faint corridor rails (no road fill).
+        strokePaint.shader = railShader
+        strokePaint.strokeWidth = 1.4f
+        cv.drawLine(fw * 0.35f, fh, fw * 0.485f, horizon, strokePaint)
+        cv.drawLine(fw * 0.65f, fh, fw * 0.515f, horizon, strokePaint)
+        strokePaint.shader = null
+
+        // Route ribbon only while a real route is active (fades 250 ms).
+        if (routeAlpha > 0.01f) {
+            routePath.reset()
+            routePath.moveTo(vanX, fh * 0.94f)
+            routePath.cubicTo(
+                vanX + routeBend * fw * 0.05f, fh * 0.74f,
+                vanX + routeBend * fw * 0.20f, horizon + fh * 0.20f,
+                vanX + routeBend * fw * 0.07f, horizon + 2f,
+            )
+            strokePaint.strokeWidth = 8f
+            strokePaint.color = withAlpha(accentColor, routeGlowAlpha * routeAlpha)
+            cv.drawPath(routePath, strokePaint)
+            strokePaint.strokeWidth = 3f
+            strokePaint.color = withAlpha(accentColor, routeMainAlpha * routeAlpha)
+            cv.drawPath(routePath, strokePaint)
+            strokePaint.strokeWidth = 1f
+            strokePaint.color = withAlpha(0xFFFFFFFF.toInt(), routeCoreAlpha * routeAlpha)
+            cv.drawPath(routePath, strokePaint)
+        }
+
+        // Ego marker only with a real GPS fix; arrow only when a real bearing exists.
+        if (hasGps) {
+            fillPaint.style = APaint.Style.FILL
+            fillPaint.shader = egoHaloShader
+            cv.drawCircle(egoX, egoY, 24f, fillPaint)
+            fillPaint.shader = null
+            val bearing = smoothedBearing
+            if (hasBearing && bearing != null) {
+                cv.save()
+                cv.rotate(bearing, egoX, egoY)
+                fillPaint.color = markerFillColor
+                cv.drawPath(egoArrowPath, fillPaint)
+                strokePaint.color = markerOutlineColor
+                strokePaint.strokeWidth = 2f
+                cv.drawPath(egoArrowPath, strokePaint)
+                cv.restore()
+            } else {
+                fillPaint.color = markerFillColor
+                cv.drawCircle(egoX, egoY, 7f, fillPaint)
+                strokePaint.color = markerOutlineColor
+                strokePaint.strokeWidth = 2.4f
+                cv.drawCircle(egoX, egoY, 11f, strokePaint)
+            }
+        }
+
+        // Vignette (preallocated shader; radial clear centre to darkened edges).
+        fillPaint.style = APaint.Style.FILL
+        fillPaint.shader = vignetteShader
+        cv.drawRect(0f, 0f, fw, fh, fillPaint)
+        fillPaint.shader = null
+        strokePaint.shader = null
     }
 }
 
-private fun hash01(n: Int): Float {
-    val x = sin((n + 1) * 12.9898f) * 43758.5453f
-    return abs(x - floor(x))
+
+private fun routeBendFor(turn: SpatialTurn): Float = when (turn) {
+    SpatialTurn.LEFT, SpatialTurn.SHARP_LEFT, SpatialTurn.MERGE_LEFT -> -1f
+    SpatialTurn.SLIGHT_LEFT -> -0.55f
+    SpatialTurn.RIGHT, SpatialTurn.SHARP_RIGHT, SpatialTurn.MERGE_RIGHT -> 1f
+    SpatialTurn.SLIGHT_RIGHT -> 0.55f
+    SpatialTurn.U_TURN, SpatialTurn.ROUNDABOUT -> 0.75f
+    else -> 0f
 }
+
+private fun normalizeDeg(deg: Float): Float = ((deg % 360f) + 360f) % 360f
+
+private fun shortestDelta(target: Float, current: Float): Float = ((target - current + 540f) % 360f) - 180f
 
 private fun withAlpha(color: Int, alpha: Float): Int {
     val a = (alpha.coerceIn(0f, 1f) * 255f).roundToInt()
     return (color and 0x00FFFFFF) or (a shl 24)
-}
-
-private fun drawSpatialMap(
-    cv: Canvas,
-    paint: APaint,
-    stroke: APaint,
-    dark: Boolean,
-    hasGps: Boolean,
-    bearingDeg: Float?,
-    routeActive: Boolean,
-    turn: SpatialTurn,
-    tick: Long,
-    moving: Boolean,
-) {
-    val fw = MAP_W.toFloat()
-    val fh = MAP_H.toFloat()
-    val horizon = fh * 0.36f
-    val accent = AColor.parseColor(if (dark) "#38BDF8" else "#0A6EA8")
-    paint.style = APaint.Style.FILL
-    paint.shader = null
-    stroke.style = APaint.Style.STROKE
-    stroke.strokeCap = APaint.Cap.ROUND
-
-    // --- sky ---
-    paint.shader = LinearGradient(
-        0f, 0f, 0f, horizon,
-        if (dark) intArrayOf(0xFF050914.toInt(), 0xFF0E1F3A.toInt(), 0xFF1B3358.toInt())
-        else intArrayOf(0xFFF2F9FF.toInt(), 0xFFDDEEFB.toInt(), 0xFFBFDCF3.toInt()),
-        null,
-        Shader.TileMode.CLAMP,
-    )
-    cv.drawRect(0f, 0f, fw, horizon, paint)
-    paint.shader = null
-
-    // --- horizon glow ---
-    paint.shader = RadialGradient(
-        fw * 0.5f, horizon, fw * 0.62f,
-        intArrayOf(withAlpha(accent, if (dark) 0.30f else 0.18f), withAlpha(accent, 0f)),
-        floatArrayOf(0f, 1f),
-        Shader.TileMode.CLAMP,
-    )
-    cv.drawRect(0f, horizon - fh * 0.20f, fw, horizon + fh * 0.08f, paint)
-    paint.shader = null
-
-    // --- ground ---
-    paint.shader = LinearGradient(
-        0f, horizon, 0f, fh,
-        if (dark) intArrayOf(0xFF0B1220.toInt(), 0xFF060A12.toInt(), 0xFF04060A.toInt())
-        else intArrayOf(0xFFCDE3F6.toInt(), 0xFFE1EFFA.toInt(), 0xFFEDF6FD.toInt()),
-        null,
-        Shader.TileMode.CLAMP,
-    )
-    cv.drawRect(0f, horizon, fw, fh, paint)
-    paint.shader = null
-
-    val vanX = fw * 0.5f
-    val bearing = ((bearingDeg ?: 0f) % 360f + 360f) % 360f
-    val phase = bearing / 360f
-    val motionPeriod = 8L
-    val cycle = if (moving) tick / motionPeriod else 0L
-    val frac = if (moving) (tick % motionPeriod) / motionPeriod.toFloat() else 0f
-
-    // --- road corridor ---
-    val corridor = Path().apply {
-        moveTo(vanX - fw * 0.15f, fh)
-        lineTo(vanX - fw * 0.014f, horizon)
-        lineTo(vanX + fw * 0.014f, horizon)
-        lineTo(vanX + fw * 0.15f, fh)
-        close()
-    }
-    paint.style = APaint.Style.FILL
-    paint.color = if (dark) withAlpha(0xFF16243B.toInt(), 0.85f) else withAlpha(0xFFC2DBEF.toInt(), 0.75f)
-    cv.drawPath(corridor, paint)
-
-    // --- perspective grid ---
-    val gridColor = if (dark) withAlpha(accent, 0.18f) else withAlpha(0xFF5E8AAE.toInt(), 0.30f)
-    stroke.color = gridColor
-    stroke.strokeWidth = 1f
-    // converging lines from the vanishing point, sliding with real bearing
-    for (i in -12..12) {
-        val t = i + phase
-        val bottomX = vanX + t * fw * 0.115f
-        if (bottomX < -fw * 0.2f || bottomX > fw * 1.2f) continue
-        cv.drawLine(vanX, horizon, bottomX, fh, stroke)
-    }
-    // horizontal lines with perspective spacing, scrolling with real speed when moving
-    for (k in 0..12) {
-        val t = (k + frac) / 12f
-        if (t <= 0.03f) continue
-        val y = horizon + (fh - horizon) * t * t
-        stroke.color = withAlpha(gridColor and 0x00FFFFFF, (0.16f + 0.34f * t) * (if (dark) 1f else 0.8f))
-        cv.drawLine(0f, y, fw, y, stroke)
-    }
-    // corridor edge lights
-    stroke.color = withAlpha(accent, if (dark) 0.34f else 0.28f)
-    stroke.strokeWidth = 1.4f
-    cv.drawLine(vanX - fw * 0.15f, fh, vanX - fw * 0.014f, horizon, stroke)
-    cv.drawLine(vanX + fw * 0.15f, fh, vanX + fw * 0.014f, horizon, stroke)
-
-    // --- route (only while real navigation guidance is active) ---
-    if (routeActive) {
-        val bend = when (turn) {
-            SpatialTurn.LEFT, SpatialTurn.SHARP_LEFT, SpatialTurn.MERGE_LEFT -> -1f
-            SpatialTurn.SLIGHT_LEFT -> -0.55f
-            SpatialTurn.RIGHT, SpatialTurn.SHARP_RIGHT, SpatialTurn.MERGE_RIGHT -> 1f
-            SpatialTurn.SLIGHT_RIGHT -> 0.55f
-            SpatialTurn.U_TURN, SpatialTurn.ROUNDABOUT -> 0.75f
-            else -> 0f
-        }
-        val route = Path().apply {
-            moveTo(vanX, fh * 0.94f)
-            cubicTo(
-                vanX + bend * fw * 0.05f, fh * 0.74f,
-                vanX + bend * fw * 0.20f, horizon + fh * 0.20f,
-                vanX + bend * fw * 0.07f, horizon + 2f,
-            )
-        }
-        stroke.strokeWidth = 9f
-        stroke.color = withAlpha(accent, if (dark) 0.24f else 0.18f)
-        cv.drawPath(route, stroke)
-        stroke.strokeWidth = 4.2f
-        stroke.color = withAlpha(accent, 0.96f)
-        cv.drawPath(route, stroke)
-        stroke.strokeWidth = 1.4f
-        stroke.color = withAlpha(0xFFFFFFFF.toInt(), if (dark) 0.5f else 0.75f)
-        cv.drawPath(route, stroke)
-    }
-
-    // --- extruded buildings, far to near ---
-    val focal = fw * 0.62f
-    val camH = 1.0f
-    fun sx(wx: Float, wz: Float): Float = vanX + (wx / wz) * focal
-    fun sy(wy: Float, wz: Float): Float = horizon + ((camH - wy) / wz) * focal
-
-    // Rows continue through r = -1 so a building keeps scrolling off the bottom of the
-    // screen while the world seed shifts by one row at the frac wrap; nothing pops at 0/8.
-    val cycleIndex = if (moving) (cycle % 1_000_000L).toInt() else 0
-    for (r in 7 downTo -1) {
-        val zNear = 3.0f + (r + 1f - frac) * 2.2f
-        if (zNear < 1.0f) continue
-        val seedBase = (r + cycleIndex) * 13
-        for (side in intArrayOf(-1, 1)) {
-            for (k in 0..1) {
-                val seed = seedBase + k * 5 + side * 3
-                val centerX = side * (1.6f + k * 1.55f + hash01(seed) * 0.35f)
-                val halfW = 0.34f + hash01(seed + 11) * 0.26f
-                val depth = 0.9f + hash01(seed + 23) * 0.9f
-                val height = 0.42f + hash01(seed + 37) * 1.35f
-                if (height < 0.5f && k == 1) continue
-                val zFar = zNear + depth
-                val xL = centerX - halfW
-                val xR = centerX + halfW
-                val nBLx = sx(xL, zNear); val nBRx = sx(xR, zNear)
-                val nTy = sy(height, zNear); val nBy = sy(0f, zNear)
-                val fTLx = sx(xL, zFar); val fTRx = sx(xR, zFar)
-                val fTy = sy(height, zFar); val fBy = sy(0f, zFar)
-
-                // base palette with distance/depth variation
-                val shade = hash01(seed + 51)
-                val front = if (dark) {
-                    blendRgb(0xFF142238.toInt(), 0xFF1E3554.toInt(), shade)
-                } else {
-                    blendRgb(0xFFD3E4F4.toInt(), 0xFFE7F2FC.toInt(), shade)
-                }
-                val sideCol = if (dark) blendRgb(0xFF0C1729.toInt(), 0xFF12243D.toInt(), shade)
-                else blendRgb(0xFFB6D0E7.toInt(), 0xFFC8DDEF.toInt(), shade)
-                val topCol = if (dark) blendRgb(0xFF243D60.toInt(), 0xFF2E4C74.toInt(), shade)
-                else blendRgb(0xFFEEF7FE.toInt(), 0xFFF8FCFF.toInt(), shade)
-                val edge = if (dark) withAlpha(accent, 0.35f) else withAlpha(0xFF6E97B8.toInt(), 0.55f)
-
-                paint.style = APaint.Style.FILL
-                // top face
-                val top = Path().apply {
-                    moveTo(nBLx, nTy)
-                    lineTo(nBRx, nTy)
-                    lineTo(fTRx, fTy)
-                    lineTo(fTLx, fTy)
-                    close()
-                }
-                paint.color = topCol
-                cv.drawPath(top, paint)
-
-                // inner side face (toward road)
-                val inner = Path().apply {
-                    if (side < 0) {
-                        moveTo(nBRx, nTy)
-                        lineTo(fTRx, fTy)
-                        lineTo(fTRx, fBy)
-                        lineTo(nBRx, nBy)
-                    } else {
-                        moveTo(nBLx, nTy)
-                        lineTo(fTLx, fTy)
-                        lineTo(fTLx, fBy)
-                        lineTo(nBLx, nBy)
-                    }
-                    close()
-                }
-                paint.color = sideCol
-                cv.drawPath(inner, paint)
-
-                // front face (facing camera)
-                paint.color = front
-                cv.drawRect(nBLx, nTy, nBRx, nBy, paint)
-
-                // facade edges
-                stroke.color = edge
-                stroke.strokeWidth = 0.8f
-                cv.drawRect(nBLx, nTy, nBRx, nBy, stroke)
-                cv.drawLine(nBLx, nTy, fTLx, fTy, stroke)
-                cv.drawLine(nBRx, nTy, fTRx, fTy, stroke)
-                if (side < 0) {
-                    cv.drawLine(nBRx, nTy, fTRx, fTy, stroke)
-                    cv.drawLine(nBRx, nBy, fTRx, fBy, stroke)
-                } else {
-                    cv.drawLine(nBLx, nTy, fTLx, fTy, stroke)
-                    cv.drawLine(nBLx, nBy, fTLx, fBy, stroke)
-                }
-
-                // windows on the front face
-                val faceW = abs(nBRx - nBLx)
-                val faceH = nBy - nTy
-                if (faceW > 3f && faceH > 4f) {
-                    val cols = 2.coerceAtMost((faceW / 4f).toInt().coerceAtLeast(2))
-                    val rows = (faceH / 4f).toInt().coerceAtLeast(2).coerceAtMost(6)
-                    val winColor = if (dark) withAlpha(0xFFFDE68A.toInt(), 0.62f) else withAlpha(0xFFFFFFFF.toInt(), 0.85f)
-                    val winAccent = withAlpha(accent, if (dark) 0.72f else 0.65f)
-                    val darkWin = if (dark) withAlpha(0xFF091120.toInt(), 0.75f) else withAlpha(0xFF9DBBD4.toInt(), 0.55f)
-                    for (c in 0 until cols) for (row in 0 until rows) {
-                        val lit = hash01(seed + 71 + c * 3 + row * 7)
-                        if (lit < 0.32f) continue
-                        val x0 = nBLx + faceW * (0.16f + c * 0.72f / cols)
-                        val x1 = x0 + faceW * 0.34f / cols
-                        val y0 = nTy + faceH * (0.10f + row * 0.82f / rows)
-                        val y1 = y0 + faceH * 0.34f / rows
-                        paint.color = when {
-                            lit > 0.86f -> winAccent
-                            lit > 0.52f -> winColor
-                            else -> darkWin
-                        }
-                        cv.drawRect(x0, y0, x1, y1, paint)
-                    }
-                }
-            }
-        }
-    }
-
-    // --- distance fog near the horizon ---
-    paint.shader = LinearGradient(
-        0f, horizon, 0f, horizon + fh * 0.26f,
-        intArrayOf(
-            if (dark) withAlpha(0xFF102040.toInt(), 0.72f) else withAlpha(0xFFDCECFA.toInt(), 0.72f),
-            if (dark) withAlpha(0xFF0A1424.toInt(), 0f) else withAlpha(0xFFE6F2FC.toInt(), 0f),
-        ),
-        null,
-        Shader.TileMode.CLAMP,
-    )
-    cv.drawRect(0f, horizon, fw, horizon + fh * 0.26f, paint)
-    paint.shader = null
-
-    // --- ego position (real GPS; arrow only when real bearing exists) ---
-    if (hasGps || bearingDeg != null) {
-        val egoY = fh * 0.84f
-        val egoR = 15f
-        paint.style = APaint.Style.FILL
-        paint.shader = RadialGradient(
-            vanX, egoY, egoR,
-            intArrayOf(withAlpha(accent, if (dark) 0.42f else 0.30f), withAlpha(accent, 0f)),
-            floatArrayOf(0f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-        cv.drawCircle(vanX, egoY, egoR, paint)
-        paint.shader = null
-
-        if (bearingDeg != null) {
-            val arrowBearing = ((bearingDeg % 360f) + 360f) % 360f
-            cv.save()
-            cv.rotate(arrowBearing, vanX, egoY)
-            val arrow = Path().apply {
-                moveTo(vanX, egoY - 8.5f)
-                lineTo(vanX + 5.6f, egoY + 6.5f)
-                lineTo(vanX, egoY + 3f)
-                lineTo(vanX - 5.6f, egoY + 6.5f)
-                close()
-            }
-            paint.color = if (dark) 0xFFFFFFFF.toInt() else accent
-            cv.drawPath(arrow, paint)
-            stroke.color = if (dark) accent else 0xFFFFFFFF.toInt()
-            stroke.strokeWidth = 1.3f
-            cv.drawPath(arrow, stroke)
-            cv.restore()
-        } else {
-            // GPS fix without a bearing: non-directional position dot, no fabricated heading.
-            paint.color = if (dark) 0xFFFFFFFF.toInt() else accent
-            cv.drawCircle(vanX, egoY, 4.2f, paint)
-            stroke.color = accent
-            stroke.strokeWidth = 1.6f
-            cv.drawCircle(vanX, egoY, 6.8f, stroke)
-        }
-    }
-
-    // --- vignette ---
-    paint.shader = RadialGradient(
-        fw * 0.5f, fh * 0.52f, fw * 0.72f,
-        intArrayOf(
-            withAlpha(if (dark) 0xFF000000.toInt() else 0xFF0B1220.toInt(), 0f),
-            withAlpha(if (dark) 0xFF000000.toInt() else 0xFF0B1220.toInt(), 0f),
-            withAlpha(if (dark) 0xFF000000.toInt() else 0xFF0B1220.toInt(), if (dark) 0.62f else 0.14f),
-        ),
-        floatArrayOf(0f, 0.52f, 1f),
-        Shader.TileMode.CLAMP,
-    )
-    cv.drawRect(0f, 0f, fw, fh, paint)
-    paint.shader = null
-}
-
-private fun blendRgb(a: Int, b: Int, t: Float): Int {
-    val tt = t.coerceIn(0f, 1f)
-    val ar = (a shr 16) and 0xFF
-    val ag = (a shr 8) and 0xFF
-    val ab = a and 0xFF
-    val br = (b shr 16) and 0xFF
-    val bg = (b shr 8) and 0xFF
-    val bb = b and 0xFF
-    val r = (ar + (br - ar) * tt).roundToInt().coerceIn(0, 255)
-    val g = (ag + (bg - ag) * tt).roundToInt().coerceIn(0, 255)
-    val bl = (ab + (bb - ab) * tt).roundToInt().coerceIn(0, 255)
-    return AColor.rgb(r, g, bl)
 }
