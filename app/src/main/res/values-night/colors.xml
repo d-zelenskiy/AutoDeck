@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Advanced settings: dark values of the four launcher palettes (mirrors LauncherTheme.all[i].dark). -->
+    <color name="settings_text_primary">#E1E3DF</color>
+    <color name="settings_text_secondary">#C1C9C1</color>
+    <color name="settings_bg_0">#111412</color>
+    <color name="settings_primary_0">#8BD6B3</color>
+    <color name="settings_bg_1">#101318</color>
+    <color name="settings_primary_1">#A2C9FF</color>
+    <color name="settings_bg_2">#181210</color>
+    <color name="settings_primary_2">#FFB598</color>
+    <color name="settings_bg_3">#141218</color>
+    <color name="settings_primary_3">#D2BCFF</color>
+</resources>

@@ -56,7 +56,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import dev.caraalink.R
 import dev.caraalink.settings.AppLocale
-import dev.caraalink.settings.AppSettings
 import dev.caraalink.settings.SettingsActivity
 import dev.caraalink.settings.findActivity
 import dev.caraalink.ui.theme.Dash
@@ -84,7 +83,6 @@ fun SettingsScreen(onBack: () -> Unit, onHelp: () -> Unit, onAbout: () -> Unit, 
                     SettingsSection(stringResource(R.string.settings_group_car)) {
                         DesktopRow()
                         CarAppsRow()
-                        ThemeRow()
                         TouchControlRow()
                         AssistantRow()
                         ReadAloudRow()
@@ -551,39 +549,6 @@ private fun LanguageRow() {
                     AppLocale.setLanguage(context, tag)
                     context.findActivity()?.recreate()
                 }
-            },
-            onDismiss = { show = false },
-        )
-    }
-}
-
-@Composable
-private fun ThemeRow() {
-    val context = LocalContext.current
-    var current by remember { mutableStateOf(AppSettings.carLauncherTheme(context)) }
-    var dark by remember { mutableStateOf(AppSettings.carLauncherDark(context)) }
-    var show by remember { mutableStateOf(false) }
-    val themeLabel = stringResource(dev.caraalink.desktop.LauncherTheme.all[current.coerceIn(0, 3)].nameRes)
-    val modeLabel = stringResource(if (dark) R.string.theme_mode_dark_short else R.string.theme_mode_light_short)
-    DashSettingRow(
-        icon = painterResource(R.drawable.ic_tune),
-        title = stringResource(R.string.settings_car_theme),
-        supporting = stringResource(R.string.theme_summary, themeLabel, modeLabel),
-        showDivider = true,
-        onClick = { show = true },
-    )
-    if (show) {
-        DashThemeDialog(
-            title = stringResource(R.string.settings_car_theme),
-            themeId = current,
-            dark = dark,
-            onDarkChange = { value ->
-                AppSettings.setCarLauncherDark(context, value)
-                dark = value
-            },
-            onThemeChange = { id ->
-                AppSettings.setCarLauncherTheme(context, id)
-                current = id
             },
             onDismiss = { show = false },
         )

@@ -1123,7 +1123,7 @@
     <string name="settings_desktop_chip_setup">Нужна настройка</string>
     <string name="car_apps_sub">Выбрать приложения и порядок</string>
     <string name="settings_mirror_touch_sub">Касания к экрану телефона в автомобиле</string>
-    <string name="settings_advanced_sub">Экран Android Auto, DPI, эксперименты</string>
+    <string name="settings_advanced_sub">Тема, экран Android Auto, DPI, эксперименты</string>
     <string name="settings_group_car">Автомобиль</string>
     <string name="settings_group_phone">Телефон</string>
     <string name="settings_group_app">Приложение</string>

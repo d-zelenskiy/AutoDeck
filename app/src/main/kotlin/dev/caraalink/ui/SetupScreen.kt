@@ -60,30 +60,34 @@ import kotlinx.coroutines.withContext
 fun permissionsGranted(context: Context): Boolean =
     AppPermissions.permissionsGranted(context) && AppPermissions.notificationAccessGranted(context)
 
-private fun progress(context: Context, serverRunning: Boolean) = SetupProgress(
+private fun progress(context: Context, serverRunning: Boolean, aaRequired: Boolean) = SetupProgress(
     permissionsGranted = permissionsGranted(context),
     devModeConfirmed = AppSettings.devModeConfirmed(context),
     serverRunning = serverRunning,
     carConnectedOnce = AppSettings.carConnectedOnce(context),
+    aaRequired = aaRequired,
 )
 
 @Composable
 fun SetupScreen(onDone: () -> Unit, onOpenSettings: () -> Unit) {
     val context = LocalContext.current
-    var step by remember { mutableIntStateOf(progress(context, serverRunning = false).currentStep()) }
+    var aaRequired by remember { mutableStateOf(!AppSettings.standaloneCarApps(context)) }
+    var step by remember { mutableIntStateOf(progress(context, serverRunning = false, aaRequired).currentStep()) }
     var requested by rememberSaveable { mutableStateOf(false) }
     var missing by remember { mutableStateOf(AppPermissions.missingRuntime(context)) }
     var notificationMissing by remember { mutableStateOf(!AppPermissions.notificationAccessGranted(context)) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
 
-    // Re-check everything while visible: permissions change in system settings, the server in Android Auto.
+    // Re-check everything while visible: permissions change in system settings; the AA server in Android Auto when required.
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 val running = withContext(Dispatchers.IO) { AndroidAutoServer.isRunning() }
+                val currentAaRequired = !AppSettings.standaloneCarApps(context)
+                aaRequired = currentAaRequired
                 missing = AppPermissions.missingRuntime(context)
                 notificationMissing = !AppPermissions.notificationAccessGranted(context)
-                step = progress(context, running).currentStep()
+                step = progress(context, running, currentAaRequired).currentStep()
                 if (step == 5) {
                     AppSettings.setSetupComplete(context, true)
                     onDone()
@@ -137,20 +141,22 @@ fun SetupScreen(onDone: () -> Unit, onOpenSettings: () -> Unit) {
                         }
                     }
                 }
-                StepCard(2, step, R.string.setup_dev_title, R.string.setup_dev_body) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        GlowButton(stringResource(R.string.open_aa), { AndroidAutoServer.openSettings(context) })
-                        TextButton(onClick = {
-                            AppSettings.setDevModeConfirmed(context, true)
-                            step = 3
-                        }) { Text(stringResource(R.string.setup_dev_done)) }
+                if (aaRequired) {
+                    StepCard(2, step, R.string.setup_dev_title, R.string.setup_dev_body) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            GlowButton(stringResource(R.string.open_aa), { AndroidAutoServer.openSettings(context) })
+                            TextButton(onClick = {
+                                AppSettings.setDevModeConfirmed(context, true)
+                                step = 3
+                            }) { Text(stringResource(R.string.setup_dev_done)) }
+                        }
                     }
-                }
-                StepCard(3, step, R.string.setup_server_title, R.string.setup_server_body) {
-                    Column {
-                        MenuHint(stringResource(R.string.menu_start_server))
-                        Spacer(Modifier.height(12.dp))
-                        GlowButton(stringResource(R.string.open_aa), { AndroidAutoServer.startServerOrOpenSettings(context) })
+                    StepCard(3, step, R.string.setup_server_title, R.string.setup_server_body) {
+                        Column {
+                            MenuHint(stringResource(R.string.menu_start_server))
+                            Spacer(Modifier.height(12.dp))
+                            GlowButton(stringResource(R.string.open_aa), { AndroidAutoServer.startServerOrOpenSettings(context) })
+                        }
                     }
                 }
                 StepCard(4, step, R.string.setup_car_title, R.string.setup_car_body, action = null)

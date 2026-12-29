@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.preference.PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <Preference
+        android:key="car_theme"
+        android:title="@string/settings_car_theme" />
+
     <PreferenceCategory android:title="Video">
         <ListPreference
             android:key="car_orientation"

@@ -58,13 +58,17 @@ data class SetupProgress(
     val devModeConfirmed: Boolean,
     val serverRunning: Boolean,
     val carConnectedOnce: Boolean,
+    val aaRequired: Boolean = true,
 )
 
-/** First unfinished step, 1..4, or 5 when all are done. A running server proves developer mode is on. */
+/**
+ * First unfinished step, 1..4, or 5 when all are done. A running server proves developer mode is on.
+ * Steps 2/3 (Android Auto dev mode/server) are skipped when Android Auto is not required.
+ */
 fun SetupProgress.currentStep(): Int = when {
     !permissionsGranted -> 1
-    !(devModeConfirmed || serverRunning) -> 2
-    !serverRunning -> 3
+    aaRequired && !(devModeConfirmed || serverRunning) -> 2
+    aaRequired && !serverRunning -> 3
     !carConnectedOnce -> 4
     else -> 5
 }

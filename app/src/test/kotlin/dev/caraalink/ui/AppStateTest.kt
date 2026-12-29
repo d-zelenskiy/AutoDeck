@@ -18,11 +18,20 @@ class AppStateTest {
 
     @Test
     fun setupSteps() {
-        assertEquals(1, SetupProgress(false, false, false, false).currentStep())
-        assertEquals(2, SetupProgress(true, false, false, false).currentStep())
-        assertEquals(3, SetupProgress(true, true, false, false).currentStep())
-        assertEquals(4, SetupProgress(true, false, true, false).currentStep())
-        assertEquals(5, SetupProgress(true, false, true, true).currentStep())
+        // AA required (legacy/AA-default flow)
+        assertEquals(1, SetupProgress(false, false, false, false, aaRequired = true).currentStep())
+        assertEquals(2, SetupProgress(true, false, false, false, aaRequired = true).currentStep())
+        assertEquals(3, SetupProgress(true, true, false, false, aaRequired = true).currentStep())
+        assertEquals(4, SetupProgress(true, false, true, false, aaRequired = true).currentStep())
+        assertEquals(5, SetupProgress(true, false, true, true, aaRequired = true).currentStep())
+    }
+
+    @Test
+    fun setupProgress_currentStep_skipsAaStepsWhenNotRequired() {
+        assertEquals(1, SetupProgress(false, false, false, false, aaRequired = false).currentStep())
+        assertEquals(4, SetupProgress(true, false, false, false, aaRequired = false).currentStep())
+        assertEquals(4, SetupProgress(true, false, true, false, aaRequired = false).currentStep())
+        assertEquals(5, SetupProgress(true, false, true, true, aaRequired = false).currentStep())
     }
 
     @Test

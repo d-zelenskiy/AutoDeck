@@ -1126,7 +1126,7 @@
     <string name="settings_desktop_chip_setup">Needs setup</string>
     <string name="car_apps_sub">Choose apps and order</string>
     <string name="settings_mirror_touch_sub">Touch the phone screen from the car</string>
-    <string name="settings_advanced_sub">Android Auto screen, DPI, experiments</string>
+    <string name="settings_advanced_sub">Theme, Android Auto screen, DPI, experiments</string>
     <string name="settings_group_car">Car</string>
     <string name="settings_group_phone">Phone</string>
     <string name="settings_group_app">App</string>

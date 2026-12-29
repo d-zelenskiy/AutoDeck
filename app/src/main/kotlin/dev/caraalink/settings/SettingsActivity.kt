@@ -1,25 +1,60 @@
 package dev.caraalink.settings
 
+import android.app.Dialog
 import android.content.Intent
 import android.os.Bundle
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.res.stringResource
+import androidx.core.view.WindowCompat
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
+import dev.caraalink.desktop.LauncherTheme
+import dev.caraalink.ui.DashThemeDialog
+import dev.caraalink.ui.theme.AaBridgeTheme
 
 class SettingsActivity : AppCompatActivity() {
+
+    companion object {
+        /** One DayNight style per launcher palette (index matches AppSettings.carLauncherTheme). */
+        private val THEME_STYLES = intArrayOf(
+            dev.caraalink.R.style.Theme_CarAALink_Settings,
+            dev.caraalink.R.style.Theme_CarAALink_Settings_Theme1,
+            dev.caraalink.R.style.Theme_CarAALink_Settings_Theme2,
+            dev.caraalink.R.style.Theme_CarAALink_Settings_Theme3,
+        )
+    }
+
     override fun attachBaseContext(newBase: android.content.Context) {
-        super.attachBaseContext(dev.caraalink.settings.AppLocale.wrap(newBase))
+        super.attachBaseContext(AppLocale.wrap(newBase))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        applyTheme()
         super.onCreate(savedInstanceState)
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars =
+            !AppSettings.carLauncherDark(this)
         if (savedInstanceState == null) {
             supportFragmentManager
                 .beginTransaction()
                 .replace(android.R.id.content, RootPreferenceFragment())
                 .commit()
         }
+    }
+
+    /** Match the phone app's dark/light mode and launcher palette before views are inflated. */
+    private fun applyTheme() {
+        delegate.localNightMode = if (AppSettings.carLauncherDark(this)) {
+            AppCompatDelegate.MODE_NIGHT_YES
+        } else {
+            AppCompatDelegate.MODE_NIGHT_NO
+        }
+        val themeId = AppSettings.carLauncherTheme(this).coerceIn(0, THEME_STYLES.lastIndex)
+        setTheme(THEME_STYLES[themeId])
     }
 
     class RootPreferenceFragment : PreferenceFragmentCompat() {
@@ -46,6 +81,7 @@ class SettingsActivity : AppCompatActivity() {
 
         override fun onResume() {
             super.onResume()
+            updateThemeSummary()
             preferenceManager.sharedPreferences?.registerOnSharedPreferenceChangeListener(prefsListener)
         }
 
@@ -57,7 +93,12 @@ class SettingsActivity : AppCompatActivity() {
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
             setPreferencesFromResource(dev.caraalink.R.xml.root_preferences, rootKey)
             updateDpiSummary()
+            updateThemeSummary()
 
+            findPreference<Preference>("car_theme")?.setOnPreferenceClickListener {
+                showThemeDialog()
+                true
+            }
             findPreference<Preference>("developer_tools")?.setOnPreferenceClickListener {
                 startActivity(Intent(requireContext(), dev.caraalink.diagnostics.DeveloperToolsActivity::class.java))
                 true
@@ -70,6 +111,60 @@ class SettingsActivity : AppCompatActivity() {
                 startActivity(Intent(requireContext(), dev.caraalink.desktop.CarLauncherActivity::class.java))
                 true
             }
+        }
+
+        /** Same theme picker as the main app, hosted in a transparent dialog so it can match its palette. */
+        private fun showThemeDialog() {
+            val activity = requireActivity()
+            val initialTheme = AppSettings.carLauncherTheme(activity)
+            val initialDark = AppSettings.carLauncherDark(activity)
+            val dialog = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar).apply {
+                setOnDismissListener {
+                    updateThemeSummary()
+                    // Re-run onCreate so the DayNight mode and palette style take effect on the
+                    // already-inflated preference screen (and its status bar contrast).
+                    if (initialTheme != AppSettings.carLauncherTheme(activity) ||
+                        initialDark != AppSettings.carLauncherDark(activity)
+                    ) {
+                        activity.recreate()
+                    }
+                }
+            }
+            val composeView = ComposeView(activity).apply {
+                setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+                setContent {
+                    AaBridgeTheme {
+                        // AaBridgeTheme recomposes on theme/dark preference changes, so the
+                        // picker and its swatches update immediately on every tap.
+                        DashThemeDialog(
+                            title = stringResource(dev.caraalink.R.string.settings_car_theme),
+                            themeId = AppSettings.carLauncherTheme(context),
+                            dark = AppSettings.carLauncherDark(context),
+                            onDarkChange = { AppSettings.setCarLauncherDark(context, it) },
+                            onThemeChange = { AppSettings.setCarLauncherTheme(context, it) },
+                            onDismiss = { dialog.dismiss() },
+                        )
+                    }
+                }
+            }
+            dialog.setContentView(composeView)
+            dialog.window?.setLayout(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+            )
+            dialog.show()
+        }
+
+        private fun updateThemeSummary() {
+            val context = requireContext()
+            val themeId = AppSettings.carLauncherTheme(context)
+            val dark = AppSettings.carLauncherDark(context)
+            val themeLabel = context.getString(LauncherTheme.all[themeId.coerceIn(0, 3)].nameRes)
+            val modeLabel = context.getString(
+                if (dark) dev.caraalink.R.string.theme_mode_dark_short else dev.caraalink.R.string.theme_mode_light_short
+            )
+            findPreference<Preference>("car_theme")?.summary =
+                context.getString(dev.caraalink.R.string.theme_summary, themeLabel, modeLabel)
         }
 
         private fun showCarProfilesDialog() {

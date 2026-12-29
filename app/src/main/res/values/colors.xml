@@ -6,4 +6,16 @@
     <color name="caraalink_text_primary">#F2F5F7</color>
     <color name="caraalink_text_secondary">#9AA7B2</color>
     <color name="ic_launcher_background">#0A0E12</color>
+
+    <!-- Advanced settings: light values of the four launcher palettes; night values in values-night/colors.xml. -->
+    <color name="settings_text_primary">#171D1A</color>
+    <color name="settings_text_secondary">#414943</color>
+    <color name="settings_bg_0">#F5FBF6</color>
+    <color name="settings_primary_0">#1A6B4C</color>
+    <color name="settings_bg_1">#F7F9FF</color>
+    <color name="settings_primary_1">#1E60A6</color>
+    <color name="settings_bg_2">#FFF8F6</color>
+    <color name="settings_primary_2">#8F4C31</color>
+    <color name="settings_bg_3">#FEF7FF</color>
+    <color name="settings_primary_3">#6750A4</color>
 </resources>

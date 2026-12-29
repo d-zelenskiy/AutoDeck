@@ -1080,6 +1080,8 @@ class CarSession(
             if (waitingForKey) {
                 if (!isKey) {
                     dev.caraalink.diagnostics.PerfStats.mirrorFramesDropped++
+                    configSent = false
+                    stream.clearBacklog()
                     encoder?.requestKeyFrame()
                     return
                 }
@@ -1093,15 +1095,31 @@ class CarSession(
                 }
                 if (pullQueue.size >= MAX_PULL_QUEUE) {
                     // Every later P-frame references this dropped one, so hold them all until a keyframe.
-                    if (!isKey) { waitingForKey = true; encoder?.requestKeyFrame(); return }
+                    if (!isKey) {
+                        dev.caraalink.diagnostics.PerfStats.mirrorFramesDropped += pullQueue.size + 1
+                        pullQueue.clear()
+                        waitingForKey = true
+                        configSent = false
+                        stream.clearBacklog()
+                        encoder?.requestKeyFrame()
+                        return
+                    }
                     dev.caraalink.diagnostics.PerfStats.mirrorFramesDropped += pullQueue.size
                     pullQueue.clear()
+                    stream.clearBacklog()
                 }
                 pullQueue.add(data)
                 return
             }
             if (stream.backlogAgeMs() > MAX_PUSH_LAG_MS) {
-                if (!isKey) { waitingForKey = true; encoder?.requestKeyFrame(); return }
+                if (!isKey) {
+                    dev.caraalink.diagnostics.PerfStats.mirrorFramesDropped++
+                    waitingForKey = true
+                    configSent = false
+                    stream.clearBacklog()
+                    encoder?.requestKeyFrame()
+                    return
+                }
                 stream.clearBacklog()
             }
             sendFrameLocked(stream, data)

@@ -16,14 +16,47 @@
         <item name="android:textColorSecondary">@color/caraalink_text_secondary</item>
     </style>
 
-    <!-- Advanced settings (PreferenceFragmentCompat): always the dark dashboard palette. -->
-    <style name="Theme.CarAALink.Settings" parent="Theme.MaterialComponents.NoActionBar">
-        <item name="colorPrimary">@color/caraalink_primary</item>
-        <item name="colorPrimaryDark">@color/caraalink_primary_dark</item>
-        <item name="colorAccent">@color/caraalink_primary</item>
-        <item name="android:windowBackground">@color/caraalink_background</item>
-        <item name="android:textColorPrimary">@color/caraalink_text_primary</item>
-        <item name="android:textColorSecondary">@color/caraalink_text_secondary</item>
+    <!--
+      Advanced settings (PreferenceFragmentCompat): DayNight so it follows the app's dark/light
+      mode, with one style per launcher palette selected in SettingsActivity.onCreate().
+    -->
+    <style name="Theme.CarAALink.Settings" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/settings_primary_0</item>
+        <item name="colorPrimaryDark">@color/settings_primary_0</item>
+        <item name="colorAccent">@color/settings_primary_0</item>
+        <item name="colorControlActivated">?attr/colorPrimary</item>
+        <item name="android:windowBackground">@color/settings_bg_0</item>
+        <item name="android:statusBarColor">@color/settings_bg_0</item>
+        <item name="android:navigationBarColor">@color/settings_bg_0</item>
+        <item name="android:textColorPrimary">@color/settings_text_primary</item>
+        <item name="android:textColorSecondary">@color/settings_text_secondary</item>
         <item name="preferenceTheme">@style/PreferenceThemeOverlay</item>
+    </style>
+
+    <style name="Theme.CarAALink.Settings.Theme1">
+        <item name="colorPrimary">@color/settings_primary_1</item>
+        <item name="colorPrimaryDark">@color/settings_primary_1</item>
+        <item name="colorAccent">@color/settings_primary_1</item>
+        <item name="android:windowBackground">@color/settings_bg_1</item>
+        <item name="android:statusBarColor">@color/settings_bg_1</item>
+        <item name="android:navigationBarColor">@color/settings_bg_1</item>
+    </style>
+
+    <style name="Theme.CarAALink.Settings.Theme2">
+        <item name="colorPrimary">@color/settings_primary_2</item>
+        <item name="colorPrimaryDark">@color/settings_primary_2</item>
+        <item name="colorAccent">@color/settings_primary_2</item>
+        <item name="android:windowBackground">@color/settings_bg_2</item>
+        <item name="android:statusBarColor">@color/settings_bg_2</item>
+        <item name="android:navigationBarColor">@color/settings_bg_2</item>
+    </style>
+
+    <style name="Theme.CarAALink.Settings.Theme3">
+        <item name="colorPrimary">@color/settings_primary_3</item>
+        <item name="colorPrimaryDark">@color/settings_primary_3</item>
+        <item name="colorAccent">@color/settings_primary_3</item>
+        <item name="android:windowBackground">@color/settings_bg_3</item>
+        <item name="android:statusBarColor">@color/settings_bg_3</item>
+        <item name="android:navigationBarColor">@color/settings_bg_3</item>
     </style>
 </resources>
