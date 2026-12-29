@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.caraalink.carapp.LocalCarDimens
+import dev.caraalink.carapp.fauto.ui.car.LocalSpatialWindowChrome
 
 private const val TAG = "AareTemplates"
 
@@ -184,9 +185,11 @@ internal fun HeaderBar(header: HeaderSpec, extra: (@Composable RowScope.() -> Un
     }
     val d = LocalCarDimens.current
     val inCard = LocalInCard.current
+    val windowChrome = LocalSpatialWindowChrome.current
+    val endInset = if (windowChrome.active) windowChrome.topEndInset else 0.dp
     Row(
         Modifier.fillMaxWidth().height(d.touchTarget + if (inCard) 8.dp else 20.dp)
-            .padding(horizontal = if (inCard) 8.dp else 16.dp),
+            .padding(start = if (inCard) 8.dp else 16.dp, end = (if (inCard) 8.dp else 16.dp) + endInset),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (header.start != null) {
@@ -225,6 +228,8 @@ private fun CompactHeaderBar(header: HeaderSpec, extra: (@Composable RowScope.()
     val host = LocalTemplateHost.current
     val tier = LocalCompactTier.current
     val m = compactDimens(tier)
+    val windowChrome = LocalSpatialWindowChrome.current
+    val endInset = if (windowChrome.active) windowChrome.topEndInset else 0.dp
     val identity = isCompactIdentityHeader(header, host.appLabel)
     if (identity && extra == null) return
     val titleSp = compactHeaderTitleSp(tier)
@@ -243,13 +248,14 @@ private fun CompactHeaderBar(header: HeaderSpec, extra: (@Composable RowScope.()
         val minTitle = if (showTitle) 64.dp else 0.dp
         val minTrailing = if (trailingTitled) 72.dp else COMPACT_ACTION_DP.dp
         val trailingMax = if (trailing != null && showTitle) {
-            (maxWidth - m.headerPadding - m.headerPadding - startWidth - extraWidth - minTitle)
+            (maxWidth - m.headerPadding - endInset - m.headerPadding - startWidth - extraWidth - minTitle)
                 .coerceIn(minTrailing, COMPACT_ACTION_MAX_DP.dp)
         } else {
             COMPACT_ACTION_MAX_DP.dp
         }
         Row(
-            Modifier.fillMaxWidth().heightIn(min = m.headerMinHeight).padding(horizontal = m.headerPadding),
+            Modifier.fillMaxWidth().heightIn(min = m.headerMinHeight)
+                .padding(start = m.headerPadding, end = m.headerPadding + endInset),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (start != null) {

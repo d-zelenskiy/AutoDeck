@@ -58,6 +58,7 @@ import dev.caraalink.carapp.fauto.media.Placeholder
 import dev.caraalink.carapp.fauto.ui.car.AppIcon
 import dev.caraalink.carapp.fauto.ui.car.CarAppEntry
 import dev.caraalink.carapp.fauto.ui.car.LocalSpatialSkin
+import dev.caraalink.carapp.fauto.ui.car.LocalSpatialWindowChrome
 import dev.caraalink.carapp.fauto.ui.car.SpatialGlassSurface
 import dev.caraalink.carapp.fauto.ui.car.SpatialInnerShape
 import dev.caraalink.carapp.fauto.ui.car.SpatialOuterShape
@@ -166,6 +167,7 @@ internal fun MessagingScreen(app: CarAppEntry, driving: Boolean, runtime: CarRun
 private fun TopBar(app: CarAppEntry, title: String?, onBack: (() -> Unit)?) {
     val d = LocalCarDimens.current
     val skin = LocalSpatialSkin.current
+    val chrome = LocalSpatialWindowChrome.current
     val content: @Composable RowScope.() -> Unit = {
         if (onBack != null) CircleButton(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.common_back), onClick = onBack)
         else Box(Modifier.size(d.touchTarget), contentAlignment = Alignment.Center) { AppIcon(app, 48) }
@@ -177,7 +179,7 @@ private fun TopBar(app: CarAppEntry, title: String?, onBack: (() -> Unit)?) {
     if (skin != null) {
         Box(
             Modifier.fillMaxWidth().height(d.touchTarget + 16.dp)
-                .padding(start = 12.dp, end = 12.dp, top = 8.dp),
+                .padding(start = 12.dp, end = 12.dp + (if (chrome.active) chrome.topEndInset else 0.dp), top = 8.dp),
         ) {
             Row(
                 Modifier.fillMaxWidth().height(84.dp)

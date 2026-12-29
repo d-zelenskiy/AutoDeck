@@ -294,8 +294,10 @@ private fun sectionVisible(category: SettingsCategory, caps: CarSettingsCaps): B
 
 @Composable
 private fun CarSettingsHeader(runtime: CarRuntime, chrome: CarSettingsChrome, modifier: Modifier = Modifier) {
+    val windowChrome = LocalSpatialWindowChrome.current
     Row(
-        modifier.fillMaxWidth().heightIn(min = 56.dp),
+        modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .padding(end = if (windowChrome.active) windowChrome.topEndInset else 0.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(

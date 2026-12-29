@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
 import dev.caraalink.R
+import dev.caraalink.carapp.fauto.ui.car.LocalSpatialWindowChrome
 import dev.caraalink.carapp.templates.RenderTemplate
 import dev.caraalink.carapp.templates.TemplateHost
 
@@ -143,10 +144,13 @@ private fun AlertCard(alert: Alert, conn: CarAppConnection, host: TemplateHost, 
     }
     val compact = host.compact
     val radius = if (compact) 20.dp else 28.dp
+    val windowChrome = LocalSpatialWindowChrome.current
+    val endInset = if (windowChrome.active) windowChrome.topEndInset else 0.dp
     val cardModifier = if (compact) {
-        modifier.padding(8.dp).fillMaxWidth()
+        modifier.padding(start = 8.dp, top = 8.dp, end = 8.dp + endInset, bottom = 8.dp).fillMaxWidth()
     } else {
-        modifier.padding(16.dp).widthIn(max = 640.dp).fillMaxWidth()
+        modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp + endInset, bottom = 16.dp)
+            .widthIn(max = 640.dp).fillMaxWidth()
     }
     Column(
         cardModifier.clip(RoundedCornerShape(radius))

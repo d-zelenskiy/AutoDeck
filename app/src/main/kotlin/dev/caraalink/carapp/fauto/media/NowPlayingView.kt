@@ -148,54 +148,146 @@ internal fun NowPlayingView(
         return
     }
     var overflowToShow by remember { mutableStateOf<List<PlayerActions.Chip>?>(null) }
+    var overflowQueue by remember { mutableStateOf(false) }
     val skin = LocalSpatialSkin.current
     Box(Modifier.fillMaxSize()) {
-        BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 12.dp)) {
-            val portrait = maxHeight > maxWidth
-            val compact = !portrait && maxHeight < 290.dp
-            val roomy = !compact && maxHeight >= 360.dp
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val boundsW = maxWidth
+            val boundsH = maxHeight
             val cs = MaterialTheme.colorScheme
             val night = cs.background.luminance() < 0.5f
             val glassFill = if (night) cs.surfaceContainer.copy(alpha = 0.58f) else cs.surfaceContainerLowest.copy(alpha = 0.80f)
+            val MinInfoW = 320.dp
+            val ArtGap = 20.dp
+            val MinArt = 180.dp
+            val errorExtra = if (state.error != null) 64.dp else 0.dp
 
-            var infoHeightDp by remember { mutableStateOf(0.dp) }
-            val density = LocalDensity.current
-            // Portrait footer must not depend on the artwork's measured height: showing the footer
-            // shrinks the artwork, which would hide the footer and oscillate. Decide from the
-            // container constraints and the measured info block (which doesn't include the footer):
-            // reserve the footer's height first and keep at least 240 dp for the square artwork.
-            val artWidth = if (maxWidth < 420.dp) maxWidth else 420.dp
-            val artRoom = (maxHeight - 16.dp - infoHeightDp - PortraitFooterReserve).coerceAtLeast(0.dp)
-            val artWithFooter = if (artRoom < artWidth) artRoom else artWidth
-            val footerVisible = if (portrait) infoHeightDp > 0.dp && artWithFooter >= 240.dp else roomy
+            val sideRoomy = boundsH >= 360.dp
+            val sideOuterH = if (sideRoomy) 24.dp else 16.dp
+            val sideOuterV = 12.dp
+            val sideAvailW = (boundsW - sideOuterH * 2).coerceAtLeast(0.dp)
+            val sideAvailH = (boundsH - sideOuterV * 2).coerceAtLeast(0.dp)
+            val sideFooterVisible = boundsH >= 380.dp
+            val sideFooterReserve = if (sideFooterVisible) 40.dp else 0.dp
+            val sideInfoAvailH = (sideAvailH - sideFooterReserve).coerceAtLeast(0.dp)
+            val sideCandidateArt = minOf(sideAvailH, 300.dp, (sideAvailW - ArtGap - MinInfoW).coerceAtLeast(0.dp))
+            val sideInfoWidth = (sideAvailW - sideCandidateArt - ArtGap).coerceAtLeast(0.dp)
+            val sideWidthOk = sideAvailW >= 640.dp && sideAvailH >= 280.dp &&
+                sideCandidateArt >= MinArt && sideInfoWidth >= 460.dp
+            val sideFullInfo = boundsH >= 360.dp && sideInfoWidth >= 470.dp &&
+                sideInfoAvailH >= (356.dp + errorExtra)
+            val sideBySide = sideWidthOk && sideInfoAvailH >= (236.dp + errorExtra)
+            val stackArt = minOf(boundsW - 32.dp, boundsH - 308.dp - errorExtra, 280.dp)
+            val stackedLargeArt = !sideBySide && boundsH >= 520.dp && boundsW >= 300.dp && stackArt >= MinArt
 
             Box(Modifier.fillMaxSize()) {
-                if (portrait) {
-                    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        NowPlayingArtwork(
-                            info.art,
-                            radius = 28.dp,
-                            skin = skin,
-                            modifier = Modifier.weight(1f, fill = false).sizeIn(maxWidth = 420.dp).fillMaxWidth().aspectRatio(1f),
-                        )
+                if (sideBySide) {
+                    val sideArt = sideCandidateArt
+                    val compactInfo = !sideFullInfo
+                    val footerVisible = sideFooterVisible
+                    val infoPad = if (compactInfo) 16.dp else 20.dp
+                    val infoInnerW = (sideInfoWidth - infoPad * 2).coerceAtLeast(0.dp)
+                    val transport = if (compactInfo) {
+                        compactTransportSizes(infoInnerW)
+                    } else {
+                        TransportSizes(secondary = 76.dp, play = 96.dp, gap = 12.dp)
+                    }
+                    Column(Modifier.fillMaxSize().padding(horizontal = sideOuterH, vertical = sideOuterV)) {
+                        Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            NowPlayingArtwork(
+                                info.art,
+                                radius = if (compactInfo) 20.dp else 26.dp,
+                                skin = skin,
+                                modifier = Modifier.size(sideArt),
+                            )
+                            Spacer(Modifier.width(ArtGap))
+                            InfoPane(
+                                skin = skin,
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                                contentModifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(infoPad),
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                state.error?.let { ErrorCard(it, Modifier.fillMaxWidth()); Spacer(Modifier.height(if (compactInfo) 6.dp else 10.dp)) }
+                                if (!compactInfo) {
+                                    TrackHeader(info, app, compact = false)
+                                    Spacer(Modifier.height(4.dp))
+                                }
+                                TrackTitle(info, compact = compactInfo)
+                                ArtistLine(info, compact = compactInfo)
+                                Spacer(Modifier.height(if (compactInfo) 6.dp else 10.dp))
+                                PlayerSeekBar(info, state.canSeek, source::seekTo, compact = compactInfo, timesBelow = !compactInfo)
+                                Spacer(Modifier.height(if (compactInfo) 8.dp else 10.dp))
+                                PlayerActionsRow(
+                                    hub, source, state, setView, compact = compactInfo, glassFill = glassFill,
+                                    onShowOverflow = { overflowToShow = it; overflowQueue = false },
+                                    transportPlaySize = transport.play,
+                                    transportSecondarySize = transport.secondary,
+                                    transportGap = transport.gap,
+                                )
+                            }
+                        }
+                        if (footerVisible) PlayerFooter(info, source, app, state.queue.size)
+                    }
+                } else if (stackedLargeArt) {
+                    val footerVisible = boundsH >= 680.dp
+                    val footerReserve = if (footerVisible) 48.dp else 0.dp
+                    val infoPaneHeight = (boundsH - 24.dp - stackArt - 16.dp - footerReserve).coerceAtLeast(0.dp)
+                    val innerW = (boundsW - 64.dp).coerceAtLeast(0.dp)
+                    val innerH = (infoPaneHeight - 32.dp).coerceAtLeast(0.dp)
+                    val fullInfo = footerVisible && innerW >= 424.dp && innerH >= (316.dp + errorExtra)
+                    val transport = if (fullInfo) {
+                        TransportSizes(secondary = 76.dp, play = 96.dp, gap = 12.dp)
+                    } else {
+                        compactTransportSizes(innerW)
+                    }
+                    Column(
+                        Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        NowPlayingArtwork(info.art, radius = 28.dp, skin = skin, modifier = Modifier.size(stackArt))
                         Spacer(Modifier.height(16.dp))
                         InfoPane(
                             skin = skin,
-                            modifier = Modifier.fillMaxWidth().onSizeChanged { infoHeightDp = with(density) { it.height.toDp() } },
+                            modifier = Modifier.fillMaxWidth(),
                             contentModifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(16.dp),
                         ) {
-                            state.error?.let { ErrorCard(it, Modifier.fillMaxWidth()); Spacer(Modifier.height(8.dp)) }
-                            TrackHeader(info, app, compact = false)
-                            Spacer(Modifier.height(2.dp))
-                            TrackTitle(info, compact = false)
-                            ArtistLine(info, compact = false)
-                            Spacer(Modifier.height(10.dp))
-                            PlayerSeekBar(info, state.canSeek, source::seekTo, compact = false, timesBelow = true)
-                            Spacer(Modifier.height(12.dp))
-                            PlayerActionsRow(
-                                hub, source, state, setView, compact = false, glassFill = glassFill,
-                                onShowOverflow = { overflowToShow = it },
-                            )
+                            if (fullInfo) {
+                                state.error?.let { ErrorCard(it, Modifier.fillMaxWidth()); Spacer(Modifier.height(10.dp)) }
+                                TrackHeader(info, app, compact = false)
+                                Spacer(Modifier.height(4.dp))
+                                TrackTitle(info, compact = false)
+                                ArtistLine(info, compact = false)
+                                Spacer(Modifier.height(10.dp))
+                                PlayerSeekBar(info, state.canSeek, source::seekTo, compact = false, timesBelow = true)
+                                Spacer(Modifier.height(10.dp))
+                                PlayerActionsRow(
+                                    hub, source, state, setView, compact = false, glassFill = glassFill,
+                                    onShowOverflow = { overflowToShow = it; overflowQueue = false },
+                                    transportPlaySize = transport.play,
+                                    transportSecondarySize = transport.secondary,
+                                    transportGap = transport.gap,
+                                )
+                            } else {
+                                CompactControls(
+                                    info = info,
+                                    hub = hub,
+                                    source = source,
+                                    state = state,
+                                    setView = setView,
+                                    skin = skin,
+                                    glassFill = glassFill,
+                                    innerWidth = innerW,
+                                    innerHeight = innerH,
+                                    onShowOverflow = { chips, queue ->
+                                        overflowQueue = queue
+                                        overflowToShow = chips
+                                    },
+                                    onOpenQueue = { setView(MediaView.QUEUE) },
+                                )
+                            }
                         }
                         if (footerVisible) {
                             Spacer(Modifier.height(8.dp))
@@ -203,49 +295,213 @@ internal fun NowPlayingView(
                         }
                     }
                 } else {
-                    Column(Modifier.fillMaxSize()) {
-                        Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            NowPlayingArtwork(
-                                info.art,
-                                radius = if (compact) 20.dp else 26.dp,
+                    val outerH = 8.dp
+                    val outerV = 8.dp
+                    val infoPadH = 12.dp
+                    val infoPadV = 10.dp
+                    val innerW = (boundsW - outerH * 2 - infoPadH * 2).coerceAtLeast(0.dp)
+                    val innerH = (boundsH - outerV * 2 - infoPadV * 2).coerceAtLeast(0.dp)
+                    Box(Modifier.fillMaxSize().padding(horizontal = outerH, vertical = outerV)) {
+                        InfoPane(
+                            skin = skin,
+                            modifier = Modifier.fillMaxSize(),
+                            contentModifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(horizontal = infoPadH, vertical = infoPadV),
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            CompactControls(
+                                info = info,
+                                hub = hub,
+                                source = source,
+                                state = state,
+                                setView = setView,
                                 skin = skin,
-                                modifier = Modifier.heightIn(max = 360.dp).fillMaxHeight().aspectRatio(1f),
+                                glassFill = glassFill,
+                                innerWidth = innerW,
+                                innerHeight = innerH,
+                                onShowOverflow = { chips, queue ->
+                                    overflowQueue = queue
+                                    overflowToShow = chips
+                                },
+                                onOpenQueue = { setView(MediaView.QUEUE) },
                             )
-                            Spacer(Modifier.width(if (compact) 16.dp else 24.dp))
-                            InfoPane(
-                                skin = skin,
-                                modifier = Modifier.weight(1f).fillMaxHeight(),
-                                contentModifier = Modifier.fillMaxSize(),
-                                verticalArrangement = Arrangement.Center,
-                            ) {
-                                state.error?.let { ErrorCard(it, Modifier.fillMaxWidth()); Spacer(Modifier.height(if (compact) 6.dp else 10.dp)) }
-                                if (!compact) {
-                                    TrackHeader(info, app, compact = false)
-                                    Spacer(Modifier.height(4.dp))
-                                }
-                                TrackTitle(info, compact = compact)
-                                ArtistLine(info, compact = compact)
-                                Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
-                                PlayerSeekBar(info, state.canSeek, source::seekTo, compact = compact, timesBelow = roomy)
-                                Spacer(Modifier.height(if (compact) 8.dp else 10.dp))
-                                PlayerActionsRow(
-                                    hub, source, state, setView, compact = compact, glassFill = glassFill,
-                                    onShowOverflow = { overflowToShow = it },
-                                )
-                            }
                         }
-                        if (footerVisible) PlayerFooter(info, source, app, state.queue.size)
                     }
                 }
-                overflowToShow?.takeIf { it.isNotEmpty() }?.let { overflow ->
-                    ActionOverflowPanel(hub, overflow, onDismiss = { overflowToShow = null })
+                val overflow = overflowToShow
+                if (overflow != null && (overflow.isNotEmpty() || overflowQueue)) {
+                    ActionOverflowPanel(
+                        hub, overflow,
+                        onDismiss = { overflowToShow = null; overflowQueue = false },
+                        showQueue = overflowQueue,
+                        onQueue = { setView(MediaView.QUEUE) },
+                    )
                 }
             }
         }
     }
 }
 
-private val PortraitFooterReserve = 44.dp
+private data class TransportSizes(val secondary: Dp, val play: Dp, val gap: Dp)
+
+private fun compactTransportSizes(innerWidth: Dp): TransportSizes = when {
+    innerWidth >= 260.dp -> TransportSizes(secondary = 76.dp, play = 84.dp, gap = 12.dp)
+    innerWidth >= 240.dp -> TransportSizes(secondary = 72.dp, play = 80.dp, gap = 8.dp)
+    innerWidth >= 216.dp -> TransportSizes(secondary = 64.dp, play = 72.dp, gap = 8.dp)
+    innerWidth >= 184.dp -> TransportSizes(secondary = 56.dp, play = 64.dp, gap = 4.dp)
+    innerWidth >= 160.dp -> TransportSizes(secondary = 48.dp, play = 56.dp, gap = 4.dp)
+    else -> TransportSizes(secondary = 48.dp, play = 48.dp, gap = 0.dp)
+}
+
+@Composable
+private fun CompactControls(
+    info: PlaybackInfo,
+    hub: DefaultMediaHub,
+    source: PlaybackSource,
+    state: SourceState,
+    setView: (MediaView) -> Unit,
+    skin: SpatialSkin?,
+    glassFill: Color,
+    innerWidth: Dp,
+    innerHeight: Dp,
+    onShowOverflow: (List<PlayerActions.Chip>, Boolean) -> Unit,
+    onOpenQueue: () -> Unit,
+) {
+    val chips = PlayerActions.chips(state.actions)
+    val hasQueue = state.queue.isNotEmpty()
+    val hasActions = chips.isNotEmpty()
+    val hasHeaderButton = hasQueue || hasActions
+    val headerButton: (@Composable () -> Unit)? = if (hasHeaderButton) {
+        {
+            CompactHeaderButton(
+                icon = if (hasActions) Icons.Rounded.MoreHoriz else Icons.AutoMirrored.Rounded.QueueMusic,
+                label = if (hasActions) stringResource(R.string.player_actions_more) else stringResource(R.string.media_queue_title),
+                skin = skin,
+                glassFill = glassFill,
+                onClick = {
+                    if (hasActions) onShowOverflow(chips, hasQueue) else onOpenQueue()
+                },
+            )
+        }
+    } else {
+        null
+    }
+    state.error?.let { ErrorCard(it, Modifier.fillMaxWidth()); Spacer(Modifier.height(6.dp)) }
+    CompactTrackHeader(
+        info = info,
+        skin = skin,
+        innerWidth = innerWidth,
+        innerHeight = innerHeight,
+        endButton = headerButton,
+    )
+    if (info.durationMs > 0L) {
+        Spacer(Modifier.height(8.dp))
+        PlayerSeekBar(info, state.canSeek, source::seekTo, compact = true, timesBelow = false)
+    }
+    Spacer(Modifier.height(8.dp))
+    val transport = compactTransportSizes(innerWidth)
+    PlayerActionsRow(
+        hub, source, state, setView, compact = true, glassFill = glassFill,
+        onShowOverflow = { onShowOverflow(it, false) },
+        compactStacked = true,
+        transportPlaySize = transport.play,
+        transportSecondarySize = transport.secondary,
+        transportGap = transport.gap,
+    )
+}
+
+/**
+ * Compact split-window header: optional mini artwork, one-line title/artist sized by inner width
+ * and an optional 48 dp More/Queue button. No eyebrow/equalizer in compact mode.
+ */
+@Composable
+private fun CompactTrackHeader(
+    info: PlaybackInfo,
+    skin: SpatialSkin?,
+    innerWidth: Dp,
+    innerHeight: Dp,
+    endButton: (@Composable () -> Unit)? = null,
+) {
+    val miniArt = minOf(88.dp, innerWidth * 0.28f, innerHeight * 0.30f).coerceIn(56.dp, 88.dp)
+    val endWidth = if (endButton != null) 48.dp else 0.dp
+    val textWithArt = innerWidth - miniArt - 8.dp - endWidth
+    val showArt = innerHeight >= 230.dp && textWithArt >= 96.dp
+    val wide = innerWidth >= 340.dp
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (showArt) {
+            NowPlayingArtwork(
+                info.art,
+                radius = 18.dp,
+                radiusOverride = 18.dp,
+                skin = skin,
+                modifier = Modifier.size(miniArt),
+            )
+            Spacer(Modifier.width(8.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                info.title,
+                style = if (wide) {
+                    MaterialTheme.typography.titleLarge.copy(fontSize = 26.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold)
+                } else {
+                    MaterialTheme.typography.titleMedium.copy(fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold)
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (info.artist.isNotEmpty()) {
+                Text(
+                    info.artist,
+                    style = if (wide) {
+                        MaterialTheme.typography.bodyMedium.copy(fontSize = 22.sp, lineHeight = 26.sp)
+                    } else {
+                        MaterialTheme.typography.bodySmall.copy(fontSize = 18.sp, lineHeight = 22.sp)
+                    },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (endButton != null) endButton()
+    }
+}
+
+@Composable
+private fun CompactHeaderButton(
+    icon: ImageVector,
+    label: String,
+    skin: SpatialSkin?,
+    glassFill: Color,
+    onClick: () -> Unit,
+) {
+    if (skin != null) {
+        SpatialCircleButton(
+            skin = skin,
+            label = label,
+            onClick = onClick,
+            touchSize = 48.dp,
+            visualSize = 44.dp,
+        ) {
+            Icon(icon, null, tint = skin.tokens.ink, modifier = Modifier.size(22.dp))
+        }
+        return
+    }
+    val cs = MaterialTheme.colorScheme
+    val shape = CircleShape
+    Box(
+        Modifier.size(48.dp).clip(shape).carFocusHighlight(shape).clickable(onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(44.dp).clip(shape).background(glassFill).border(1.dp, cs.outlineVariant, shape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, null, tint = cs.onSurface, modifier = Modifier.size(22.dp))
+        }
+    }
+}
 
 /**
  * Now-playing info pane. In Spatial Glass the glass surface is a sibling behind the content
@@ -256,25 +512,24 @@ private fun InfoPane(
     skin: SpatialSkin?,
     modifier: Modifier,
     contentModifier: Modifier,
+    contentPadding: PaddingValues = PaddingValues(20.dp),
     verticalArrangement: Arrangement.Vertical = Arrangement.Top,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (skin == null) {
-        Column(modifier, verticalArrangement = verticalArrangement, content = content)
-        return
-    }
     Box(modifier) {
-        Box(
-            Modifier.matchParentSize().liquidGlass(
-                tokens = skin.tokens,
-                shape = SpatialOuterShape,
-                backdrop = skin.map,
-                fill = skin.tokens.orbiterFill,
-                onClick = null,
-            ),
-        )
+        if (skin != null) {
+            Box(
+                Modifier.matchParentSize().liquidGlass(
+                    tokens = skin.tokens,
+                    shape = SpatialOuterShape,
+                    backdrop = skin.map,
+                    fill = skin.tokens.orbiterFill,
+                    onClick = null,
+                ),
+            )
+        }
         Column(
-            contentModifier.padding(20.dp),
+            contentModifier.padding(contentPadding),
             verticalArrangement = verticalArrangement,
             content = content,
         )
@@ -283,11 +538,17 @@ private fun InfoPane(
 
 /** Album card with a subtle 1 dp outline and primary halo ring. */
 @Composable
-private fun NowPlayingArtwork(art: Bitmap?, radius: Dp, skin: SpatialSkin?, modifier: Modifier) {
+private fun NowPlayingArtwork(
+    art: Bitmap?,
+    radius: Dp,
+    skin: SpatialSkin?,
+    modifier: Modifier,
+    radiusOverride: Dp? = null,
+) {
     val cs = MaterialTheme.colorScheme
     val night = cs.background.luminance() < 0.5f
-    val artRadius = if (skin != null) 26.dp else radius
-    val shape = if (skin != null) SpatialOuterShape else RoundedCornerShape(radius)
+    val artRadius = if (skin != null && radiusOverride == null) 26.dp else (radiusOverride ?: radius)
+    val shape = if (skin != null && radiusOverride == null) SpatialOuterShape else RoundedCornerShape(artRadius)
     val rimColor = skin?.tokens?.rimColors?.first() ?: cs.outlineVariant
     Box(
         modifier
@@ -608,19 +869,25 @@ private fun seekFraction(x: Float, width: Float, inset: Float): Float {
 
 /** Transport cluster: glass previous/next, gradient play/pause with a soft halo. */
 @Composable
-private fun TransportCluster(source: PlaybackSource, state: SourceState, compact: Boolean) {
+private fun TransportCluster(
+    source: PlaybackSource,
+    state: SourceState,
+    playSize: Dp,
+    secondarySize: Dp = 76.dp,
+    gap: Dp = 12.dp,
+) {
     val cs = MaterialTheme.colorScheme
     val night = cs.background.luminance() < 0.5f
-    val playSize = if (compact) 84.dp else 96.dp
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    val secondaryIcon = (secondarySize.value * 0.45f).dp
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
         GlassCircleButton(
             Icons.Rounded.SkipPrevious,
             stringResource(R.string.media_action_previous),
             onClick = source::previous,
             enabled = state.canPrevious,
-            size = 76.dp,
-            visualSize = 76.dp,
-            iconSize = 34.dp,
+            size = secondarySize,
+            visualSize = secondarySize,
+            iconSize = secondaryIcon,
         )
         Box(
             Modifier.size(playSize)
@@ -653,9 +920,9 @@ private fun TransportCluster(source: PlaybackSource, state: SourceState, compact
             stringResource(R.string.media_action_next),
             onClick = source::next,
             enabled = state.canNext,
-            size = 76.dp,
-            visualSize = 76.dp,
-            iconSize = 34.dp,
+            size = secondarySize,
+            visualSize = secondarySize,
+            iconSize = secondaryIcon,
         )
     }
 }
@@ -719,8 +986,23 @@ private fun PlayerActionsRow(
     compact: Boolean,
     glassFill: Color,
     onShowOverflow: (List<PlayerActions.Chip>) -> Unit,
+    compactStacked: Boolean = false,
+    transportPlaySize: Dp = if (compact) 84.dp else 96.dp,
+    transportSecondarySize: Dp = 76.dp,
+    transportGap: Dp = 12.dp,
 ) {
-    val playSize = if (compact) 84.dp else 96.dp
+    if (compactStacked) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            TransportCluster(
+                source, state,
+                playSize = transportPlaySize,
+                secondarySize = transportSecondarySize,
+                gap = transportGap,
+            )
+        }
+        return
+    }
+    val playSize = transportPlaySize
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val labelStyle = MaterialTheme.typography.labelLarge
@@ -731,7 +1013,11 @@ private fun PlayerActionsRow(
     val hasQueue = state.queue.isNotEmpty()
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val maxWidthDp = maxWidth.value
-        val transportWidth = PlayerActions.transportWidthDp(playSize.value)
+        val transportWidth = PlayerActions.transportWidthDp(
+            playSize.value,
+            transportSecondarySize.value,
+            transportGap.value,
+        )
         val sideBox = PlayerActions.sideBoxDp(maxWidthDp, transportWidth)
         val sideBudget = PlayerActions.sideBudgetDp(maxWidthDp, transportWidth)
         // Measure label text with the real font so layout matches rendered pill widths exactly.
@@ -769,7 +1055,11 @@ private fun PlayerActionsRow(
             queueIsCircle -> PlayerActions.TOUCH_CIRCLE_DP
             else -> queueTouchWidth
         }
-        val layout = PlayerActions.layout(chips, maxWidthDp, playSize.value, hasQueue, queueWidth, widthOf)
+        val layout = PlayerActions.layout(
+            chips, maxWidthDp, playSize.value, hasQueue, queueWidth, widthOf,
+            secondarySizeDp = transportSecondarySize.value,
+            transportGapDp = transportGap.value,
+        )
         if (layout.stacked) {
             // Too narrow for the transport plus any full 76 dp control beside it: keep the
             // transport centered on its own row and put the queue/More in a full-width row, so
@@ -779,7 +1069,12 @@ private fun PlayerActionsRow(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                TransportCluster(source, state, compact)
+                TransportCluster(
+                    source, state,
+                    playSize = playSize,
+                    secondarySize = transportSecondarySize,
+                    gap = transportGap,
+                )
                 if (hasQueue || layout.hasOverflow) {
                     Row(
                         Modifier.fillMaxWidth().height(76.dp),
@@ -820,7 +1115,12 @@ private fun PlayerActionsRow(
                     }
                 }
             }
-            TransportCluster(source, state, compact)
+            TransportCluster(
+                source, state,
+                playSize = playSize,
+                secondarySize = transportSecondarySize,
+                gap = transportGap,
+            )
             Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.CenterEnd) {
                 Row(
                     Modifier.widthIn(max = sideGuard),
@@ -1061,7 +1361,13 @@ private fun QueueChip(
 
 /** Glass overflow panel listing actions that didn't fit in the side budget. */
 @Composable
-private fun ActionOverflowPanel(hub: DefaultMediaHub, actions: List<PlayerActions.Chip>, onDismiss: () -> Unit) {
+private fun ActionOverflowPanel(
+    hub: DefaultMediaHub,
+    actions: List<PlayerActions.Chip>,
+    onDismiss: () -> Unit,
+    showQueue: Boolean = false,
+    onQueue: (() -> Unit)? = null,
+) {
     val cs = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val skin = LocalSpatialSkin.current
@@ -1104,6 +1410,50 @@ private fun ActionOverflowPanel(hub: DefaultMediaHub, actions: List<PlayerAction
                 .padding(8.dp)
         }
         Column(panelModifier) {
+            if (showQueue && onQueue != null) {
+                val queueLabel = stringResource(R.string.media_queue_title)
+                val rowShape = if (skin != null) SpatialInnerShape else RoundedCornerShape(20.dp)
+                val rowModifier = if (skin != null) {
+                    Modifier.fillMaxWidth().heightIn(min = 64.dp)
+                        .clip(rowShape)
+                        .background(skin.tokens.chipFill)
+                        .carFocusHighlight(rowShape)
+                        .clickable {
+                            onDismiss()
+                            onQueue()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                } else {
+                    Modifier.fillMaxWidth().heightIn(min = 64.dp)
+                        .clip(rowShape)
+                        .carFocusHighlight(rowShape)
+                        .clickable {
+                            onDismiss()
+                            onQueue()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                }
+                Row(
+                    rowModifier,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.QueueMusic,
+                        null,
+                        tint = cs.primary,
+                        modifier = Modifier.size(36.dp),
+                    )
+                    Text(
+                        queueLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = skin?.tokens?.ink ?: cs.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+            }
             actions.forEach { chip ->
                 val action = chip.action
                 val iconBitmap = rememberIcon(hub.art, action.icon, 120)

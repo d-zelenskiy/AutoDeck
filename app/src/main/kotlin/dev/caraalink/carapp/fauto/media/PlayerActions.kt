@@ -33,7 +33,8 @@ internal object PlayerActions {
     const val PILL_TEXT_CHAR_DP = 13f
     const val OVERFLOW_BUTTON_DP = TOUCH_CIRCLE_DP
     const val SIDE_MARGIN_DP = 12f
-    const val TRANSPORT_GAPS_DP = 24f
+    const val TRANSPORT_GAP_DP = 12f
+    const val TRANSPORT_GAPS_DP = TRANSPORT_GAP_DP * 2f
     const val SECONDARY_SIZE_DP = 76f
 
     /** Classifies one app action per the player spec; null means it has nothing to show. */
@@ -75,8 +76,11 @@ internal object PlayerActions {
         return chips.take(startCount) to chips.drop(startCount)
     }
 
-    fun transportWidthDp(playSizeDp: Float, secondarySizeDp: Float = SECONDARY_SIZE_DP): Float =
-        playSizeDp + 2f * secondarySizeDp + TRANSPORT_GAPS_DP
+    fun transportWidthDp(
+        playSizeDp: Float,
+        secondarySizeDp: Float = SECONDARY_SIZE_DP,
+        transportGapDp: Float = TRANSPORT_GAP_DP,
+    ): Float = playSizeDp + 2f * secondarySizeDp + 2f * transportGapDp
 
     /** Actual width of either side of the centered transport cluster. */
     fun sideBoxDp(maxWidthDp: Float, transportWidthDp: Float): Float =
@@ -120,12 +124,13 @@ internal object PlayerActions {
         widthOf: (Chip) -> Float = ::estimateWidthDp,
         secondarySizeDp: Float = SECONDARY_SIZE_DP,
         spacingDp: Float = CHIP_GAP_DP,
+        transportGapDp: Float = TRANSPORT_GAP_DP,
     ): Layout {
         if (chips.isEmpty()) {
-            val transport = transportWidthDp(playSizeDp, secondarySizeDp)
+            val transport = transportWidthDp(playSizeDp, secondarySizeDp, transportGapDp)
             return Layout(emptyList(), emptyList(), emptyList(), moreOnStart = false, moreOnEnd = false, stacked = sideBoxDp(maxWidthDp, transport) < OVERFLOW_BUTTON_DP)
         }
-        val transport = transportWidthDp(playSizeDp, secondarySizeDp)
+        val transport = transportWidthDp(playSizeDp, secondarySizeDp, transportGapDp)
         val sideBox = sideBoxDp(maxWidthDp, transport)
         val budget = sideBudgetDp(maxWidthDp, transport)
         val gap = spacingDp

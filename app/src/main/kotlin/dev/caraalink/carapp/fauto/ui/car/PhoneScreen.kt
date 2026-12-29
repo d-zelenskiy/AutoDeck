@@ -167,8 +167,15 @@ internal fun PhoneScreen(runtime: CarRuntime, modifier: Modifier, duskLayout: Bo
     }
 
     val activeTab = if (driving && tab == PhoneTab.KEYPAD) PhoneTab.RECENTS else tab
+    val chrome = LocalSpatialWindowChrome.current
+    val tabsScroll = if (chrome.active) Modifier.horizontalScroll(rememberScrollState()) else Modifier
+    val tabsEnd = if (chrome.active) chrome.topEndInset else 0.dp
     Column(rootModifier.padding(horizontal = 24.dp)) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            Modifier.fillMaxWidth().then(tabsScroll)
+                .padding(start = 0.dp, top = 16.dp, end = tabsEnd, bottom = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             PhoneTab.entries.forEach { t ->
                 if (t != PhoneTab.KEYPAD || !driving) CarPill(stringResource(t.labelRes), selected = activeTab == t, onClick = { tab = t })
             }

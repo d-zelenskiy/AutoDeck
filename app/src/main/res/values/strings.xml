@@ -720,6 +720,9 @@
     <string name="spatial_window_pick">Choose app</string>
     <string name="spatial_window_resize_increase">Wider first window</string>
     <string name="spatial_window_resize_decrease">Narrower first window</string>
+    <string name="spatial_window_menu">Window menu: %1$s</string>
+    <string name="spatial_window_replace">Replace app</string>
+    <string name="spatial_window_close_window">Close window</string>
     <string name="strada_my_vehicle">My vehicle</string>
     <string name="strada_add_photo_hint">Add a photo of your vehicle in Customize</string>
     <string name="strada_speed">Speed</string>

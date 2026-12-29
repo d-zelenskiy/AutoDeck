@@ -2,6 +2,7 @@
 
 ## Alpha (unreleased)
 
+- Spatial split windows no longer reserve a 56dp header — app content fills full window height with a floating 48dp window-menu button/popover (Full screen, Replace app, Add app, Close window) and per-app top-bar insets; Now Playing has responsive compact/side-by-side/stacked layouts so prev/play/next, title, seek bar and queue/actions stay visible in 50%/35% windows and other sizes (also applies to non-Spatial themes).
 - Spatial main screen: fixed rail alongside up to two app windows with an invisible full-height vertical split divider (drag, double-tap or D-pad; snaps 50/50, 65/35, 35/65; dragging to the edge opens that app fullscreen and Back restores the split), plus an app picker for empty/add/replace slots, SurfaceView-safe opaque windows, and persisted slot/split preferences.
 - Reconnect stability: fixed `ForegroundServiceStartNotAllowedException` crash when a USB accessory attach intent arrived while `MainActivity` was not resumed; foreground service start is now deferred until resumed, with a safe fallback on exception.
 - Updates: local debug builds on alpha now see alpha pre-releases (and are not offered an identical stable version); downloaded update APKs are validated before install (ZIP entry CRC/size, package name, and signing certificate matching the installed app), and corrupted downloads are deleted with a clear retryable error instead of reaching the package installer.

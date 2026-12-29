@@ -77,6 +77,7 @@ internal fun NotificationsScreen(ui: CarUiState, modifier: Modifier) {
     }
     val driving = ui.drivingRestricted
     val skin = LocalSpatialSkin.current
+    val chrome = LocalSpatialWindowChrome.current
     val palette = remember(ui.shellStyle, ui.night, skin != null) {
         val p = paletteFor(ui.shellStyle, ui.night)
         if (skin != null) p else p.forClassic()
@@ -131,7 +132,10 @@ internal fun NotificationsScreen(ui: CarUiState, modifier: Modifier) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.padding(end = if (chrome.active) chrome.topEndInset else 0.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(stringResource(R.string.notif_title), style = MaterialTheme.typography.headlineSmall,
                     color = if (skin != null) palette.text else Color.Unspecified, modifier = Modifier.weight(1f))
                 Pill(stringResource(R.string.notif_clear_all), selected = false, onClick = {

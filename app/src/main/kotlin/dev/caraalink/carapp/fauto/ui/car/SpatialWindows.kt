@@ -1,5 +1,6 @@
 package dev.caraalink.carapp.fauto.ui.car
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -10,8 +11,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,22 +24,30 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -48,6 +59,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -185,6 +198,11 @@ internal fun SpatialDashboard(
     var previewRatio by remember { mutableFloatStateOf(state.spatialSplit) }
     var dragging by remember { mutableStateOf(false) }
     var fullPreviewSide by remember { mutableStateOf<Int?>(null) }
+    var openMenuSlot by remember { mutableStateOf<Int?>(null) }
+    val menuButtonFocusA = remember { FocusRequester() }
+    val menuButtonFocusB = remember { FocusRequester() }
+    val menuFirstRowFocus = remember { FocusRequester() }
+    var lastMenuSlot by remember { mutableStateOf<Int?>(null) }
     val coverProgress = remember { Animatable(0f) }
 
     fun openFullscreen(app: CarAppEntry?) {
@@ -209,17 +227,34 @@ internal fun SpatialDashboard(
     // disposes this composable and its local gesture/preview state.
     LaunchedEffect(pickerSlot, windowKey) {
         fullPreviewSide = null
+        openMenuSlot = null
         dragging = false
         previewRatio = state.spatialSplit
+    }
+    LaunchedEffect(openMenuSlot) {
+        val slot = openMenuSlot
+        if (slot != null) {
+            lastMenuSlot = slot
+            runCatching { menuFirstRowFocus.requestFocus() }
+        } else {
+            val prev = lastMenuSlot
+            if (prev != null) {
+                lastMenuSlot = null
+                val requester = if (prev == 0) menuButtonFocusA else menuButtonFocusB
+                runCatching { requester.requestFocus() }
+            }
+        }
     }
 
     Box(modifier) {
         Box(Modifier.fillMaxSize().padding(12.dp)) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                val sideBySide = maxWidth >= 720.dp
+                val paneAreaW = maxWidth
+                val paneAreaH = maxHeight
+                val sideBySide = paneAreaW >= 720.dp
                 val gutter = 12.dp
-                val totalMainDp = (if (sideBySide) maxWidth - gutter else maxHeight - gutter).value
-                val totalMainPx = (if (sideBySide) maxWidth - gutter else maxHeight - gutter).let { d ->
+                val totalMainDp = (if (sideBySide) paneAreaW - gutter else paneAreaH - gutter).value
+                val totalMainPx = (if (sideBySide) paneAreaW - gutter else paneAreaH - gutter).let { d ->
                     with(androidx.compose.ui.platform.LocalDensity.current) { d.toPx() }
                 }
                 val minPaneDp = if (sideBySide) 300f else 160f
@@ -358,41 +393,41 @@ internal fun SpatialDashboard(
                             sideBySide -> Modifier.width(secondSize).fillMaxHeight()
                             else -> Modifier.fillMaxWidth().height(secondSize)
                         }
-                        // Header controls near the divider get an 18 dp gutter-side inset so the
-                        // invisible 48 dp divider hit zone never covers a 48 dp header button.
-                        val headerEndInsetA = if (two && sideBySide) 18.dp else 0.dp
-                        val headerStartInsetB = if (two && sideBySide) 18.dp else 0.dp
-                        val headerTopInsetB = if (two && !sideBySide) 18.dp else 0.dp
-                        val slotContent: @Composable (SpatialWindowRef?, Modifier, Dp, Dp, Dp) -> Unit = { ref, paneModifier, startInset, endInset, topInset ->
+                        // Floating menu button insets: gutter-touching top-end corner gets +18 dp
+                        // so the invisible 48 dp divider hit zone never covers the menu control.
+                        // Content trailing inset reserves the menu button plus 8 dp gap (56 dp).
+                        val firstMenuEnd = if (two && sideBySide) 26.dp else 8.dp
+                        val secondMenuEnd = 8.dp
+                        val firstContentEnd = if (two && sideBySide) 74.dp else 56.dp
+                        val secondContentEnd = 56.dp
+                        val secondMenuTop = if (two && !sideBySide) 26.dp else 8.dp
+                        val slotContent: @Composable (SpatialWindowRef?, Modifier, Dp, Dp, Dp) -> Unit = { ref, paneModifier, menuTopInset, menuEndInset, contentEndInset ->
                             if (ref != null) {
                                 SpatialAppWindow(
                                     window = ref,
                                     skin = skin,
-                                    actions = actions,
                                     appContent = appContent,
                                     navMap = navMap,
-                                    showAdd = !two,
-                                    onPick = { state.spatialPickerSlot = ref.slot },
-                                    onAdd = { addSlot?.let { state.spatialPickerSlot = it } },
-                                    onFull = { openFullscreen(ref.app) },
-                                    headerStartInset = startInset,
-                                    headerEndInset = endInset,
-                                    headerTopInset = topInset,
+                                    buttonFocusRequester = if (ref.slot == 0) menuButtonFocusA else menuButtonFocusB,
+                                    onOpenMenu = { openMenuSlot = ref.slot },
+                                    menuTopInset = menuTopInset,
+                                    menuEndInset = menuEndInset,
+                                    contentEndInset = contentEndInset,
                                     modifier = paneModifier,
                                 )
                             }
                         }
                         if (sideBySide) {
                             Row(Modifier.fillMaxSize()) {
-                                key(0) { slotContent(windowA, firstModifier, 0.dp, headerEndInsetA, 0.dp) }
+                                key(0) { slotContent(windowA, firstModifier, 8.dp, firstMenuEnd, firstContentEnd) }
                                 Spacer(Modifier.width(if (two) gutter else 0.dp))
-                                key(1) { slotContent(windowB, secondModifier, headerStartInsetB, 0.dp, 0.dp) }
+                                key(1) { slotContent(windowB, secondModifier, 8.dp, secondMenuEnd, secondContentEnd) }
                             }
                         } else {
                             Column(Modifier.fillMaxSize()) {
-                                key(0) { slotContent(windowA, firstModifier, 0.dp, 0.dp, 0.dp) }
+                                key(0) { slotContent(windowA, firstModifier, 8.dp, 8.dp, 56.dp) }
                                 Spacer(Modifier.height(if (two) gutter else 0.dp))
-                                key(1) { slotContent(windowB, secondModifier, 0.dp, 0.dp, headerTopInsetB) }
+                                key(1) { slotContent(windowB, secondModifier, secondMenuTop, 8.dp, secondContentEnd) }
                             }
                         }
 
@@ -489,6 +524,78 @@ internal fun SpatialDashboard(
                                 )
                             }
                         }
+
+                        // Dashboard-level window-menu overlay: composed after both windows and the
+                        // divider, so its BackHandler wins over app BackHandlers and the scrim
+                        // catches taps on the other window/divider as well.
+                        val menuRef = when (openMenuSlot) {
+                            0 -> windowA
+                            1 -> windowB
+                            else -> null
+                        }
+                        if (menuRef != null) {
+                            val menuTop = if (menuRef.slot == 0) 8.dp else secondMenuTop
+                            val menuEnd = if (menuRef.slot == 0) firstMenuEnd else secondMenuEnd
+                            val menuX: Dp
+                            val menuY: Dp
+                            val menuW: Dp
+                            val menuH: Dp
+                            if (!two) {
+                                menuX = 0.dp; menuY = 0.dp; menuW = paneAreaW; menuH = paneAreaH
+                            } else if (sideBySide) {
+                                menuY = 0.dp; menuH = paneAreaH
+                                if (menuRef.slot == 0) {
+                                    menuX = 0.dp; menuW = firstSize
+                                } else {
+                                    menuX = firstSize + gutter; menuW = secondSize
+                                }
+                            } else {
+                                menuX = 0.dp; menuW = paneAreaW
+                                if (menuRef.slot == 0) {
+                                    menuY = 0.dp; menuH = firstSize
+                                } else {
+                                    menuY = firstSize + gutter; menuH = secondSize
+                                }
+                            }
+                            val bottomSafeMargin = if (two && !sideBySide && menuRef.slot == 0) 26.dp else 8.dp
+                            BackHandler(enabled = true) { openMenuSlot = null }
+                            Box(
+                                Modifier.matchParentSize().clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = { openMenuSlot = null },
+                                ),
+                            )
+                            Box(
+                                Modifier.offset(x = menuX, y = menuY).width(menuW).height(menuH),
+                            ) {
+                                SpatialWindowMenuPopover(
+                                    skin = skin,
+                                    showAdd = !two,
+                                    menuTopInset = menuTop,
+                                    menuEndInset = menuEnd,
+                                    bottomSafeMargin = bottomSafeMargin,
+                                    firstRowFocus = menuFirstRowFocus,
+                                    onDismiss = { openMenuSlot = null },
+                                    onFull = {
+                                        openMenuSlot = null
+                                        openFullscreen(menuRef.app)
+                                    },
+                                    onReplace = {
+                                        openMenuSlot = null
+                                        state.spatialPickerSlot = menuRef.slot
+                                    },
+                                    onAdd = {
+                                        openMenuSlot = null
+                                        addSlot?.let { state.spatialPickerSlot = it }
+                                    },
+                                    onClose = {
+                                        openMenuSlot = null
+                                        actions.setSpatialSlot(menuRef.slot, null)
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -525,211 +632,219 @@ internal fun SpatialDashboard(
 private fun SpatialAppWindow(
     window: SpatialWindowRef,
     skin: SpatialSkin,
-    actions: CarActions,
     appContent: @Composable (CarAppEntry, Modifier) -> Unit,
     navMap: @Composable (CarAppEntry, Modifier) -> Unit,
-    showAdd: Boolean,
-    onPick: () -> Unit,
-    onAdd: () -> Unit,
-    onFull: () -> Unit,
+    buttonFocusRequester: FocusRequester,
+    onOpenMenu: () -> Unit,
     modifier: Modifier,
-    headerStartInset: Dp = 0.dp,
-    headerEndInset: Dp = 0.dp,
-    headerTopInset: Dp = 0.dp,
+    menuTopInset: Dp = 8.dp,
+    menuEndInset: Dp = 8.dp,
+    contentEndInset: Dp = 56.dp,
 ) {
     val app = window.app
     val tokens = skin.tokens
     val glassCapable = spatialGlassCapable(app.kind)
+    val chrome = remember(contentEndInset) { SpatialWindowChrome(active = true, topEndInset = contentEndInset) }
+
     if (glassCapable) {
-        val scrim = tokens.screenScrim
         Box(
             modifier.liquidGlass(
                 tokens = tokens,
                 shape = SpatialOuterShape,
                 backdrop = skin.map,
-                fill = scrim,
+                fill = tokens.screenScrim,
                 pressScale = 1f,
                 drawShadow = true,
                 showHighlight = false,
             ),
         ) {
-            Column(Modifier.fillMaxSize()) {
-                SpatialWindowHeader(
-                    app = app,
-                    showAdd = showAdd,
-                    surface = false,
-                    skin = skin,
-                    onPick = onPick,
-                    onAdd = onAdd,
-                    onFull = onFull,
-                    onClose = { actions.setSpatialSlot(window.slot, null) },
-                    startInset = headerStartInset,
-                    endInset = headerEndInset,
-                    topInset = headerTopInset,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Box(Modifier.fillMaxWidth().height(1.dp).background(tokens.rimColors.first().copy(alpha = 0.18f)))
-                Box(Modifier.fillMaxWidth().weight(1f)) {
+            CompositionLocalProvider(LocalSpatialWindowChrome provides chrome) {
+                Box(Modifier.fillMaxSize()) {
                     appContent(app, Modifier.fillMaxSize())
                 }
             }
+            SpatialWindowMenuButton(
+                app = app,
+                skin = skin,
+                focusRequester = buttonFocusRequester,
+                onClick = onOpenMenu,
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = menuTopInset, end = menuEndInset),
+            )
         }
     } else {
         // Hosted navigation/template windows may contain a SurfaceView: no clip, glass, shadow,
-        // scale or alpha on the window body or any ancestor. Header is a separate glass strip.
-        Column(modifier) {
-            SpatialWindowHeader(
-                app = app,
-                showAdd = showAdd,
-                surface = true,
-                skin = skin,
-                onPick = onPick,
-                onAdd = onAdd,
-                onFull = onFull,
-                onClose = { actions.setSpatialSlot(window.slot, null) },
-                startInset = headerStartInset,
-                endInset = headerEndInset,
-                topInset = headerTopInset,
-                modifier = Modifier.fillMaxWidth(),
-            )
+        // scale or alpha on the body or any ancestor; menu controls are sibling overlays.
+        Box(modifier) {
             Box(
-                Modifier.fillMaxWidth().weight(1f)
+                Modifier.fillMaxSize()
                     .background(MaterialTheme.colorScheme.surfaceContainer),
             ) {
-                if (app.kind == CarAppKind.NAVIGATION) {
-                    navMap(app, Modifier.fillMaxSize())
-                } else {
-                    appContent(app, Modifier.fillMaxSize())
+                CompositionLocalProvider(LocalSpatialWindowChrome provides chrome) {
+                    if (app.kind == CarAppKind.NAVIGATION) {
+                        navMap(app, Modifier.fillMaxSize())
+                    } else {
+                        appContent(app, Modifier.fillMaxSize())
+                    }
                 }
+            }
+            SpatialWindowMenuButton(
+                app = app,
+                skin = skin,
+                focusRequester = buttonFocusRequester,
+                onClick = onOpenMenu,
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = menuTopInset, end = menuEndInset),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpatialWindowMenuButton(
+    app: CarAppEntry,
+    skin: SpatialSkin,
+    focusRequester: FocusRequester,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = skin.tokens
+    val shape = CircleShape
+    val label = stringResource(R.string.spatial_window_menu, app.label)
+    Box(
+        modifier.size(48.dp).clip(shape)
+            .background(tokens.sheetFill.copy(alpha = 0.88f))
+            .border(1.dp, tokens.rimColors.first(), shape)
+            .carFocusHighlight(shape)
+            .semantics { contentDescription = label }
+            .focusRequester(focusRequester)
+            .clickable(role = Role.Button, onClickLabel = label, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(28.dp)) {
+            AppIcon(app, 28, tint = tokens.ink)
+            Box(
+                Modifier.align(Alignment.BottomEnd).size(14.dp).clip(CircleShape)
+                    .background(tokens.sheetFill),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.KeyboardArrowDown, null, tint = tokens.ink, modifier = Modifier.size(14.dp))
             }
         }
     }
 }
 
 @Composable
-private fun SpatialWindowHeader(
-    app: CarAppEntry,
-    showAdd: Boolean,
-    surface: Boolean,
+private fun SpatialWindowMenuPopover(
     skin: SpatialSkin,
-    onPick: () -> Unit,
-    onAdd: () -> Unit,
+    showAdd: Boolean,
+    menuTopInset: Dp,
+    menuEndInset: Dp,
+    bottomSafeMargin: Dp,
+    firstRowFocus: FocusRequester,
+    onDismiss: () -> Unit,
     onFull: () -> Unit,
+    onReplace: () -> Unit,
+    onAdd: () -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier,
-    startInset: Dp = 0.dp,
-    endInset: Dp = 0.dp,
-    topInset: Dp = 0.dp,
 ) {
     val tokens = skin.tokens
-    val pickLabel = stringResource(R.string.spatial_window_pick)
-    val fullLabel = stringResource(R.string.spatial_window_full)
-    val addLabel = stringResource(R.string.spatial_window_add)
-    val closeLabel = stringResource(R.string.spatial_window_close)
-    val headerShape = RoundedCornerShape(18.dp)
-    val headerContent: @Composable () -> Unit = {
-        Row(
-            Modifier.fillMaxWidth()
-                .height(56.dp + topInset)
-                .padding(start = 10.dp + startInset, end = 8.dp + endInset, top = topInset),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(
-                Modifier.weight(1f).fillMaxHeight()
-                    .clip(headerShape)
-                    .carFocusHighlight(headerShape)
-                    .clickable(role = Role.Button, onClickLabel = pickLabel, onClick = onPick)
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AppIcon(app, 28, tint = tokens.ink)
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    app.label,
-                    color = tokens.ink,
-                    fontSize = 18.sp,
-                    lineHeight = 24.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val popoverTop = menuTopInset + 52.dp
+        val maxPopoverHeight = (maxHeight - popoverTop - bottomSafeMargin).coerceAtLeast(64.dp)
+        val popShape = RoundedCornerShape(22.dp)
+        val rowShape = RoundedCornerShape(14.dp)
+        val fullLabel = stringResource(R.string.spatial_window_full)
+        val replaceLabel = stringResource(R.string.spatial_window_replace)
+        val addLabel = stringResource(R.string.spatial_window_add)
+        val closeLabel = stringResource(R.string.spatial_window_close_window)
+        Column(
+            Modifier.align(Alignment.TopEnd)
+                .padding(top = popoverTop, end = menuEndInset)
+                .widthIn(max = 260.dp)
+                .heightIn(max = maxPopoverHeight)
+                .clip(popShape)
+                .background(tokens.sheetFill)
+                .border(1.dp, tokens.rimColors.first(), popShape)
+                .onKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                        onDismiss()
+                        true
+                    } else {
+                        false
+                    }
+                }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
                 )
-            }
+                .verticalScroll(rememberScrollState())
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            SpatialWindowMenuRow(
+                icon = Icons.Rounded.Fullscreen,
+                label = fullLabel,
+                color = tokens.ink,
+                shape = rowShape,
+                focusRequester = firstRowFocus,
+                onClick = onFull,
+            )
+            SpatialWindowMenuRow(
+                icon = Icons.Rounded.SwapHoriz,
+                label = replaceLabel,
+                color = tokens.ink,
+                shape = rowShape,
+                onClick = onReplace,
+            )
             if (showAdd) {
-                SpatialWindowButton(
+                SpatialWindowMenuRow(
                     icon = Icons.Rounded.Add,
                     label = addLabel,
-                    description = addLabel,
-                    tokens = tokens,
+                    color = tokens.ink,
+                    shape = rowShape,
                     onClick = onAdd,
                 )
             }
-            SpatialWindowButton(
-                icon = Icons.Rounded.Fullscreen,
-                label = fullLabel,
-                description = fullLabel,
-                tokens = tokens,
-                onClick = onFull,
-            )
-            SpatialWindowButton(
+            SpatialWindowMenuRow(
                 icon = Icons.Rounded.Close,
-                label = null,
-                description = closeLabel,
-                tokens = tokens,
+                label = closeLabel,
+                color = tokens.error,
+                shape = rowShape,
                 onClick = onClose,
             )
         }
     }
-    if (surface) {
-        Box(
-            modifier.liquidGlass(
-                tokens = tokens,
-                shape = RoundedCornerShape(26.dp),
-                backdrop = skin.map,
-                fill = tokens.fill,
-                pressScale = 1f,
-                drawShadow = true,
-                showHighlight = false,
-            ),
-        ) { headerContent() }
-    } else {
-        Box(modifier) { headerContent() }
-    }
 }
 
 @Composable
-private fun SpatialWindowButton(
+private fun SpatialWindowMenuRow(
     icon: ImageVector,
-    label: String?,
-    description: String,
-    tokens: dev.caraalink.ui.theme.spatial.SpatialTokens,
+    label: String,
+    color: Color,
+    shape: RoundedCornerShape,
     onClick: () -> Unit,
+    focusRequester: FocusRequester? = null,
 ) {
-    val shape = SpatialPillShape
-    val base = Modifier
-        .height(48.dp)
-        .clip(shape)
-        .background(tokens.chipFill)
-        .carFocusHighlight(shape)
-        .semantics { contentDescription = description }
-        .clickable(role = Role.Button, onClickLabel = description, onClick = onClick)
     Row(
-        if (label == null) base.width(48.dp) else base.padding(horizontal = 12.dp),
+        Modifier.fillMaxWidth().height(64.dp)
+            .clip(shape)
+            .carFocusHighlight(shape)
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(icon, null, tint = tokens.ink, modifier = Modifier.size(22.dp))
-        if (label != null) {
-            Spacer(Modifier.width(6.dp))
-            Text(
-                label,
-                color = tokens.ink,
-                fontSize = 15.sp,
-                lineHeight = 20.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-            )
-        }
+        Icon(icon, null, tint = color, modifier = Modifier.size(24.dp))
+        Text(
+            label,
+            color = color,
+            fontSize = 18.sp,
+            lineHeight = 24.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

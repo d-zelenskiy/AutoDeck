@@ -21,6 +21,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -81,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.MediaItem
 import dev.caraalink.R
 import dev.caraalink.carapp.fauto.ui.car.LocalSpatialSkin
+import dev.caraalink.carapp.fauto.ui.car.LocalSpatialWindowChrome
 import dev.caraalink.carapp.fauto.ui.car.SpatialGlassSurface
 import dev.caraalink.carapp.fauto.ui.car.SpatialInnerShape
 import dev.caraalink.carapp.fauto.ui.car.SpatialOuterShape
@@ -353,69 +355,106 @@ private fun TopBar(
     val restrictedFallback = (status as? MediaConnection.Status.Failed)?.error?.restricted == true
     val playerView = ui.view == MediaView.NOW_PLAYING || restrictedFallback
     val skin = LocalSpatialSkin.current
-    val content: @Composable RowScope.() -> Unit = {
-        // Always give a visible exit: back to the previous media view, queue to the player, or
-        // out to the dashboard from the root/restricted player.
-        CircleButton(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.common_back), onClick = onBack)
-        if (playerView || !ui.canGoBack) {
-            Spacer(Modifier.width(8.dp))
-            AppBadge(app, 44, ring = playerView)
+    val windowChrome = LocalSpatialWindowChrome.current
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val boundsW = maxWidth
+        val activeChrome = windowChrome.active
+        val endPad = if (activeChrome) 12.dp + windowChrome.topEndInset else 12.dp
+        val rowInnerW = if (activeChrome) {
+            (boundsW - 12.dp - endPad - 24.dp).coerceAtLeast(0.dp)
+        } else {
+            boundsW
         }
-        Spacer(Modifier.width(12.dp))
-        val tabs = ui.tabs
-        Box(Modifier.weight(1f)) {
-            when {
-                queueVisible -> Title(stringResource(R.string.media_queue_title))
-                playerView -> Title(app.label)
-                ui.view == MediaView.SEARCH -> Title(ui.query.ifEmpty { stringResource(R.string.media_search_app, app.label) })
-                ui.stack.isNotEmpty() -> Title(ui.stack.last().title)
-                !tabs.isNullOrEmpty() -> Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    tabs.forEachIndexed { i, item -> Pill(item.titleText, selected = i == ui.tab, onClick = { ui.selectTab(i) }) }
+        val backW = d.touchTarget
+        val wantBadge = playerView || !ui.canGoBack
+        val showBadge = wantBadge && (!activeChrome || rowInnerW >= 360.dp)
+        val badgeW = if (showBadge) 52.dp else 0.dp
+        val wantPlayerAction = playerView && !restrictedFallback
+        val ready = status as? MediaConnection.Status.Ready
+        val wantSearch = !playerView && ready?.searchSupported == true && ui.view == MediaView.BROWSE
+        val wantChip = !playerView && ui.view == MediaView.BROWSE && source.info != null
+        var showSearch = wantSearch
+        var showChip = wantChip
+        if (activeChrome) {
+            val available = (rowInnerW - backW - badgeW).coerceAtLeast(0.dp)
+            if (showChip && showSearch && available < 76.dp + 8.dp + 120.dp) showSearch = false
+            if (showChip && available < 120.dp) showChip = false
+            if (showSearch && available < 76.dp) showSearch = false
+            if (!showChip && !showSearch && wantSearch && available >= 76.dp) showSearch = true
+        }
+        val actionsW = (if (wantPlayerAction) 76.dp else 0.dp) +
+            (if (showSearch) 76.dp else 0.dp) +
+            (if (showChip) 120.dp else 0.dp) +
+            (if (showSearch && showChip) 8.dp else 0.dp)
+        val showTitle = !activeChrome || (rowInnerW - backW - badgeW - actionsW - 12.dp) >= 96.dp
+        val content: @Composable RowScope.() -> Unit = {
+            // Always give a visible exit: back to the previous media view, queue to the player, or
+            // out to the dashboard from the root/restricted player.
+            CircleButton(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.common_back), onClick = onBack)
+            if (showBadge) {
+                Spacer(Modifier.width(8.dp))
+                AppBadge(app, 44, ring = playerView)
+            }
+            if (showTitle) {
+                Spacer(Modifier.width(12.dp))
+                val tabs = ui.tabs
+                Box(Modifier.weight(1f)) {
+                    when {
+                        queueVisible -> Title(stringResource(R.string.media_queue_title))
+                        playerView -> Title(app.label)
+                        ui.view == MediaView.SEARCH -> Title(ui.query.ifEmpty { stringResource(R.string.media_search_app, app.label) })
+                        ui.stack.isNotEmpty() -> Title(ui.stack.last().title)
+                        !tabs.isNullOrEmpty() -> Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            tabs.forEachIndexed { i, item -> Pill(item.titleText, selected = i == ui.tab, onClick = { ui.selectTab(i) }) }
+                        }
+                        else -> Title(app.label)
+                    }
                 }
-                else -> Title(app.label)
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            if (playerView) {
+                if (wantPlayerAction) {
+                    GlassCircleButton(
+                        Icons.Rounded.LibraryMusic,
+                        stringResource(R.string.media_action_browse),
+                        onClick = { ui.view = MediaView.BROWSE },
+                        size = d.touchTarget,
+                        visualSize = 64.dp,
+                        iconSize = 32.dp,
+                    )
+                }
+            } else {
+                if (showSearch) {
+                    CircleButton(Icons.Rounded.Search, stringResource(R.string.media_action_search), onClick = { ui.view = MediaView.SEARCH })
+                }
+                if (showSearch && showChip) Spacer(Modifier.width(8.dp))
+                if (showChip && source.info != null) {
+                    NowPlayingChip(source) { ui.view = MediaView.NOW_PLAYING }
+                }
             }
         }
-        val ready = status as? MediaConnection.Status.Ready
-        if (playerView) {
-            if (!restrictedFallback) {
-                GlassCircleButton(
-                    Icons.Rounded.LibraryMusic,
-                    stringResource(R.string.media_action_browse),
-                    onClick = { ui.view = MediaView.BROWSE },
-                    size = d.touchTarget,
-                    visualSize = 64.dp,
-                    iconSize = 32.dp,
+        if (skin != null) {
+            // Floating glass capsule: 84 dp tall inside the 92 dp top-bar slot, inset 12 dp sides / 8 dp top.
+            Box(
+                Modifier.fillMaxWidth().height(d.touchTarget + 16.dp)
+                    .padding(start = 12.dp, end = endPad, top = 8.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().height(84.dp)
+                        .liquidGlass(skin.tokens, SpatialOuterShape, skin.map, fill = skin.tokens.fill, drawShadow = false)
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    content = content,
                 )
             }
         } else {
-            if (ready?.searchSupported == true && ui.view == MediaView.BROWSE) {
-                CircleButton(Icons.Rounded.Search, stringResource(R.string.media_action_search), onClick = { ui.view = MediaView.SEARCH })
-            }
-            if (ui.view == MediaView.BROWSE && source.info != null) {
-                NowPlayingChip(source) { ui.view = MediaView.NOW_PLAYING }
-            }
-        }
-    }
-    if (skin != null) {
-        // Floating glass capsule: 84 dp tall inside the 92 dp top-bar slot, inset 12 dp sides / 8 dp top.
-        Box(
-            Modifier.fillMaxWidth().height(d.touchTarget + 16.dp)
-                .padding(start = 12.dp, end = 12.dp, top = 8.dp),
-        ) {
             Row(
-                Modifier.fillMaxWidth().height(84.dp)
-                    .liquidGlass(skin.tokens, SpatialOuterShape, skin.map, fill = skin.tokens.fill, drawShadow = false)
-                    .padding(horizontal = 12.dp),
+                Modifier.fillMaxWidth().height(d.touchTarget + 16.dp).padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 content = content,
             )
         }
-    } else {
-        Row(
-            Modifier.fillMaxWidth().height(d.touchTarget + 16.dp).padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            content = content,
-        )
     }
 }
 

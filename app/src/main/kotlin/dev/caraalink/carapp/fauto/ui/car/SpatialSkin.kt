@@ -4,6 +4,8 @@ import androidx.car.app.navigation.model.Maneuver
 import androidx.compose.runtime.staticCompositionLocalOf
 import dev.caraalink.ui.theme.spatial.SpatialMapState
 import dev.caraalink.ui.theme.spatial.SpatialTokens
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import dev.caraalink.ui.theme.spatial.SpatialTurn
 
 /**
@@ -16,6 +18,18 @@ class SpatialSkin(
 )
 
 val LocalSpatialSkin = staticCompositionLocalOf<SpatialSkin?> { null }
+
+/**
+ * Spatial window chrome contract for app content rendered inside a Spatial dashboard window:
+ * [topEndInset] is the trailing inset that keeps TopBar controls clear of the floating window
+ * menu button; inactive/0 outside Spatial windows.
+ */
+data class SpatialWindowChrome(
+    val active: Boolean = false,
+    val topEndInset: Dp = 0.dp,
+)
+
+val LocalSpatialWindowChrome = staticCompositionLocalOf { SpatialWindowChrome() }
 
 /** Maps an Android Auto navigation maneuver type to the backdrop's stylized route bend. */
 internal fun spatialTurnFor(type: Int): SpatialTurn = when (type) {
