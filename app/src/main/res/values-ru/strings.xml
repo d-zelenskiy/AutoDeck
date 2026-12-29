@@ -709,6 +709,14 @@
     <string name="setup_spatial_glass_dense">Плотное</string>
     <string name="setup_spatial_glass_frosted">Матовое</string>
     <string name="setup_spatial_glass_ends">Прозрачное — Матовое</string>
+    <string name="spatial_window_resize">Изменить размер окон</string>
+    <string name="spatial_window_full">Во весь экран</string>
+    <string name="spatial_window_add">Добавить приложение</string>
+    <string name="spatial_window_close">Закрыть</string>
+    <string name="spatial_window_full_snap">Во весь экран</string>
+    <string name="spatial_window_pick">Выбрать приложение</string>
+    <string name="spatial_window_resize_increase">Шире первое окно</string>
+    <string name="spatial_window_resize_decrease">Уже первое окно</string>
     <string name="strada_my_vehicle">Мой автомобиль</string>
     <string name="strada_add_photo_hint">Добавьте фото автомобиля в разделе «Настроить»</string>
     <string name="strada_speed">Скорость</string>

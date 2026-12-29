@@ -712,6 +712,14 @@
     <string name="setup_spatial_glass_dense">Dense</string>
     <string name="setup_spatial_glass_frosted">Frosted</string>
     <string name="setup_spatial_glass_ends">Clear — Frosted</string>
+    <string name="spatial_window_resize">Resize windows</string>
+    <string name="spatial_window_full">Full screen</string>
+    <string name="spatial_window_add">Add app</string>
+    <string name="spatial_window_close">Close</string>
+    <string name="spatial_window_full_snap">Full screen</string>
+    <string name="spatial_window_pick">Choose app</string>
+    <string name="spatial_window_resize_increase">Wider first window</string>
+    <string name="spatial_window_resize_decrease">Narrower first window</string>
     <string name="strada_my_vehicle">My vehicle</string>
     <string name="strada_add_photo_hint">Add a photo of your vehicle in Customize</string>
     <string name="strada_speed">Speed</string>

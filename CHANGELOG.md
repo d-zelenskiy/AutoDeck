@@ -2,6 +2,7 @@
 
 ## Alpha (unreleased)
 
+- Spatial main screen: fixed rail alongside up to two app windows with an invisible full-height vertical split divider (drag, double-tap or D-pad; snaps 50/50, 65/35, 35/65; dragging to the edge opens that app fullscreen and Back restores the split), plus an app picker for empty/add/replace slots, SurfaceView-safe opaque windows, and persisted slot/split preferences.
 - Reconnect stability: fixed `ForegroundServiceStartNotAllowedException` crash when a USB accessory attach intent arrived while `MainActivity` was not resumed; foreground service start is now deferred until resumed, with a safe fallback on exception.
 - Updates: local debug builds on alpha now see alpha pre-releases (and are not offered an identical stable version); downloaded update APKs are validated before install (ZIP entry CRC/size, package name, and signing certificate matching the installed app), and corrupted downloads are deleted with a clear retryable error instead of reaching the package installer.
 - Spatial Glass launcher theme for the auto-starting F-Auto car launcher: new "Spatial Glass" style in the theme picker with tinted dark/light glass modes, a full-window procedural spatial map backdrop (real GPS speed/bearing and active trip/phone guidance route), and glass rail, bottom bar, dashboard cards, app tiles and settings chrome. Hosted navigation maps/SurfaceViews keep an opaque safe path; no fake speed limit/POI. Existing styles are unchanged.

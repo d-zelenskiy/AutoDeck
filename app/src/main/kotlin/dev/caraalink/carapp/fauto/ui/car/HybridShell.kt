@@ -389,7 +389,16 @@ private fun rememberSpatialHost(state: CarUiState): SpatialHost {
         nav.kind == CarAppKind.NAVIGATION || nav.kind == CarAppKind.PROJECTED || nav.kind == CarAppKind.OFFLINE_MAP
         )
     val guidance = state.phoneGuidance
-    val hostedMapVisible = screen == CarScreen.Dashboard && nav != null && (hosted || guidance == null)
+    // Spatial main-screen windows may host a navigation app in either slot: suppress the
+    // backdrop's own route/ego/motion while that real nav map is on screen.
+    val spatialWindows = if (state.shellStyle == Settings.STYLE_SPATIAL) spatialResolvedWindows(state) else emptyList()
+    val onDashboardOrFallback = screen == CarScreen.Dashboard ||
+        (screen is CarScreen.App && state.app(screen.appId) == null)
+    val hostedMapVisible = if (state.shellStyle == Settings.STYLE_SPATIAL) {
+        onDashboardOrFallback && spatialWindows.any { it.app.kind == CarAppKind.NAVIGATION }
+    } else {
+        screen == CarScreen.Dashboard && nav != null && (hosted || guidance == null)
+    }
     val trip = state.trip
     val gps = rememberGpsDrive(enabled = !hostedMapVisible)
     val tripActive = trip != null
@@ -435,6 +444,14 @@ internal fun HybridShell(
         // Spatial Glass uses its own palettes verbatim; other themes keep Classic contrast tuning.
         if (spatial) p else p.forClassic()
     }
+    val missingAppScreen = (state.screen as? CarScreen.App)?.let { state.app(it.appId) == null } == true
+    LaunchedEffect(state.screen, state.apps.size) {
+        val current = state.screen
+        if (spatial && current is CarScreen.App && state.app(current.appId) == null) {
+            state.screen = CarScreen.Dashboard
+        }
+    }
+    val spatialDashboardVisible = state.screen == CarScreen.Dashboard || (spatial && missingAppScreen)
     val spatialHost = if (spatial) rememberSpatialHost(state) else null
     val settingsChrome = remember(palette, spatialTokens, spatial) {
         if (spatial) spatialChrome(palette, spatialTokens, 26.dp, 14.dp)
@@ -505,7 +522,7 @@ internal fun HybridShell(
                             val skin = LocalSpatialSkin.current
                             // Glass-capable native app screens keep the map visible through a lighter
                             // scrim; templates/CarPlay/hosted surfaces stay opaque for readability.
-                            if (skin != null && state.screen is CarScreen.App) {
+                            if (skin != null && state.screen is CarScreen.App && !(spatial && missingAppScreen)) {
                                 val kind = state.app((state.screen as CarScreen.App).appId)?.kind
                                 val scrim = when (kind) {
                                     CarAppKind.MEDIA, CarAppKind.MESSAGING, CarAppKind.PHONE,
@@ -515,11 +532,16 @@ internal fun HybridShell(
                                 Box(Modifier.fillMaxSize().background(scrim))
                             }
                             when (val screen = state.screen) {
-                                CarScreen.Dashboard -> HybridDashboard(state, actions, navMap, palette, Modifier.fillMaxSize().padding(16.dp))
+                                CarScreen.Dashboard -> if (spatial) {
+                                    SpatialDashboard(state, actions, appContent, navMap, Modifier.fillMaxSize())
+                                } else {
+                                    HybridDashboard(state, actions, navMap, palette, Modifier.fillMaxSize().padding(16.dp))
+                                }
                                 CarScreen.Launcher -> DuskLauncher(state, actions, palette, Modifier.fillMaxSize())
                                 is CarScreen.App -> {
                                     val app = state.app(screen.appId)
                                     if (app != null) appContent(app, Modifier.fillMaxSize())
+                                    else if (spatial) SpatialDashboard(state, actions, appContent, navMap, Modifier.fillMaxSize())
                                     else HybridDashboard(state, actions, navMap, palette, Modifier.fillMaxSize().padding(16.dp))
                                 }
                             }
@@ -527,7 +549,10 @@ internal fun HybridShell(
                             NoticeOverlay(state, actions, Modifier.align(Alignment.TopCenter).padding(top = noticeOverlayTopInset(state)))
                             CallOverlay(state, actions, Modifier.align(Alignment.TopCenter))
                         }
-                        bars { HybridBottomBar(state, actions, barPalette, tripIcon) }
+                        // Spatial Dashboard's windows take the full content height: no bottom bar there.
+                        if (!(spatial && spatialDashboardVisible)) {
+                            bars { HybridBottomBar(state, actions, barPalette, tripIcon) }
+                        }
                     }
                     if (state.railOnRight) bars { HybridRail(state, actions, barPalette, edgeAtEnd = false) }
                 }

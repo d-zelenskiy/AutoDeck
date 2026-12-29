@@ -90,6 +90,8 @@ import dev.caraalink.carapp.fauto.ui.car.CarUiState
 import dev.caraalink.carapp.fauto.ui.car.NotificationsScreen
 import dev.caraalink.carapp.fauto.ui.car.NowPlaying
 import dev.caraalink.carapp.fauto.ui.car.PhoneScreen
+import dev.caraalink.carapp.fauto.ui.car.spatialResolveSlot
+import dev.caraalink.carapp.fauto.ui.car.spatialResolvedWindows
 import dev.caraalink.carapp.fauto.ui.theme.CarTheme
 import dev.caraalink.carapp.fauto.ui.theme.LocalCarDimens
 import dev.caraalink.carapp.fauto.ui.theme.LocalCarIconShape
@@ -227,7 +229,10 @@ class CarRuntime(
 
     override fun finish(app: CarAppConnection) {
         val id = idOf(app) ?: return
-        if ((ui.screen as? CarScreen.App)?.appId == id) ui.screen = CarScreen.Dashboard
+        if ((ui.screen as? CarScreen.App)?.appId == id) {
+            ui.screen = CarScreen.Dashboard
+            ui.spatialFullscreenAppId = null
+        }
         if (ui.assistantAppId == id) ui.assistantAppId = null
         // The dashboard's map card would start it again at once. Don't start another one in its
         // place either: two apps that both finish on start would take turns forever.
@@ -333,6 +338,21 @@ class CarRuntime(
         ui.iconShape = settings.iconShape
         ui.darkBar = settings.darkBar
         ui.spatialGlassFrost = settings.spatialGlassFrost
+        val slotA = settings.spatialSlotA
+        var slotB = settings.spatialSlotB
+        // Explicit duplicates are impossible: keep slot A's explicit choice and clear B.
+        if (slotA != Settings.SPATIAL_SLOT_NONE && slotA != Settings.SPATIAL_SLOT_AUTO && slotB == slotA) {
+            slotB = Settings.SPATIAL_SLOT_NONE
+            settings.spatialSlotB = Settings.SPATIAL_SLOT_NONE
+        }
+        ui.spatialSlotA = slotA
+        ui.spatialSlotB = slotB
+        ui.spatialSplit = settings.spatialSplit
+        val spatialStyle = settings.carStyle == Settings.STYLE_SPATIAL
+        val onSpatialDashboard = spatialStyle && ui.screen == CarScreen.Dashboard
+        if (ui.spatialPickerSlot != null && !onSpatialDashboard) ui.spatialPickerSlot = null
+        if (ui.spatialFullscreenPendingAppId != null && !onSpatialDashboard) ui.spatialFullscreenPendingAppId = null
+        if (!spatialStyle) ui.spatialFullscreenAppId = null
         val wallpaper = settings.wallpaper
         if (wallpaper != ui.wallpaper || (wallpaper == Settings.WALLPAPER_CUSTOM && ui.wallpaperImage == null)) {
             ui.wallpaper = wallpaper
@@ -356,7 +376,7 @@ class CarRuntime(
 
     private val settingsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
-            "car_theme", "rail_position", "rail_auto_hide", "car_style", "car_layout", "dark_bar", "ignore_driving", "home_map_music_default", "music_widget_size", "icon_shape", "spatial_glass_frost" -> main.post { applyScreenSettings() }
+            "car_theme", "rail_position", "rail_auto_hide", "car_style", "car_layout", "dark_bar", "ignore_driving", "home_map_music_default", "music_widget_size", "icon_shape", "spatial_glass_frost", "spatial_slot_a", "spatial_slot_b", "spatial_split" -> main.post { applyScreenSettings() }
             "wallpaper" -> main.post { ui.wallpaper = ""; applyScreenSettings() }
             // Apps shown or hidden, reordered or preferred on the map card: apply from the cached
             // scan at once instead of querying the package manager again.
@@ -662,6 +682,11 @@ class CarRuntime(
         }
         if (ui.activeMediaAppId == null || entries.none { it.id == ui.activeMediaAppId }) {
             ui.activeMediaAppId = entries.firstOrNull { it.kind == CarAppKind.MEDIA && it.packageName == settings.lastMediaApp }?.id
+        }
+        val currentScreen = ui.screen
+        if (ui.shellStyle == Settings.STYLE_SPATIAL && currentScreen is CarScreen.App && ui.app(currentScreen.appId) == null) {
+            ui.screen = CarScreen.Dashboard
+            ui.spatialFullscreenAppId = null
         }
     }
 
@@ -1006,8 +1031,11 @@ class CarRuntime(
     }
 
     /** Shows an app screen and records it as the most recently used app. */
-    private fun showApp(id: String) {
+    private fun showApp(id: String, fromSpatialFullscreen: Boolean = false) {
         if (id == EXIT_ID) return
+        ui.spatialPickerSlot = null
+        ui.spatialFullscreenPendingAppId = null
+        if (!fromSpatialFullscreen) ui.spatialFullscreenAppId = null
         val visibleIds = ui.apps.filter { it.kind != CarAppKind.EXIT }.mapTo(HashSet()) { it.id }
         val recentBefore = ui.recentAppIds.toList()
         ui.recentAppIds.removeAll { it !in visibleIds }
@@ -1073,40 +1101,113 @@ class CarRuntime(
 
     // ------------------------------------------------------------------ actions from the car UI
 
-    val actions = object : CarActions {
-        override fun openApp(app: CarAppEntry) {
-            // No screen of its own and not a recent app: the projection stays as it is until the car takes focus.
-            if (app.kind == CarAppKind.EXIT) { exitToCar?.invoke(); return }
-            when (app.kind) {
-                CarAppKind.MEDIA -> {
-                    ui.activeMediaAppId = app.id
-                    settings.lastMediaApp = app.packageName
-                    media.carApps.value.firstOrNull { it.packageName == app.packageName }?.let { media.select(it) }
-                }
-                CarAppKind.NAVIGATION -> {
-                    ui.activeNavAppId = app.id
-                    settings.lastNavApp = app.packageName
-                    connection(app.id)?.connect()
-                }
-                CarAppKind.STANDALONE -> if (app.navigation) {
-                    ui.activeNavAppId = app.id
-                    settings.lastNavApp = app.packageName
-                }
-                CarAppKind.PROJECTED -> {
-                    ui.activeNavAppId = app.id
-                    settings.lastNavApp = app.packageName
-                }
-                CarAppKind.OFFLINE_MAP -> {
-                    ui.activeNavAppId = app.id
-                    settings.lastNavApp = app.packageName
-                }
-                else -> connection(app.id)?.connect()
+    private fun openAppCore(app: CarAppEntry, spatialFullscreen: Boolean) {
+        // No screen of its own and not a recent app: the projection stays as it is until the car takes focus.
+        if (app.kind == CarAppKind.EXIT) { exitToCar?.invoke(); return }
+        ui.spatialPickerSlot = null
+        ui.spatialFullscreenPendingAppId = null
+        ui.spatialFullscreenAppId = if (spatialFullscreen) app.id else null
+        when (app.kind) {
+            CarAppKind.MEDIA -> {
+                ui.activeMediaAppId = app.id
+                settings.lastMediaApp = app.packageName
+                media.carApps.value.firstOrNull { it.packageName == app.packageName }?.let { media.select(it) }
             }
-            showApp(app.id)
+            CarAppKind.NAVIGATION -> {
+                ui.activeNavAppId = app.id
+                settings.lastNavApp = app.packageName
+                connection(app.id)?.connect()
+            }
+            CarAppKind.STANDALONE -> if (app.navigation) {
+                ui.activeNavAppId = app.id
+                settings.lastNavApp = app.packageName
+            }
+            CarAppKind.PROJECTED -> {
+                ui.activeNavAppId = app.id
+                settings.lastNavApp = app.packageName
+            }
+            CarAppKind.OFFLINE_MAP -> {
+                ui.activeNavAppId = app.id
+                settings.lastNavApp = app.packageName
+            }
+            else -> connection(app.id)?.connect()
         }
+        showApp(app.id, fromSpatialFullscreen = spatialFullscreen)
+    }
 
-        override fun goHome() { ui.screen = CarScreen.Dashboard }
-        override fun openLauncher() { ui.screen = CarScreen.Launcher }
+    val actions = object : CarActions {
+        override fun openApp(app: CarAppEntry) = openAppCore(app, spatialFullscreen = false)
+        override fun openSpatialFullscreen(app: CarAppEntry) = openAppCore(app, spatialFullscreen = true)
+        override fun goHome() {
+            ui.spatialPickerSlot = null
+            ui.spatialFullscreenPendingAppId = null
+            ui.spatialFullscreenAppId = null
+            ui.screen = CarScreen.Dashboard
+        }
+        override fun openLauncher() {
+            ui.spatialPickerSlot = null
+            ui.spatialFullscreenPendingAppId = null
+            ui.spatialFullscreenAppId = null
+            ui.screen = CarScreen.Launcher
+        }
+        override fun setSpatialSlot(slot: Int, appId: String?) {
+            val value = appId ?: Settings.SPATIAL_SLOT_NONE
+            if (value == Settings.SPATIAL_SLOT_NONE) {
+                // Close only this slot; never promote the other slot into it (its keyed pane fills).
+                if (slot == 0) {
+                    ui.spatialSlotA = Settings.SPATIAL_SLOT_NONE
+                    settings.spatialSlotA = Settings.SPATIAL_SLOT_NONE
+                } else {
+                    ui.spatialSlotB = Settings.SPATIAL_SLOT_NONE
+                    settings.spatialSlotB = Settings.SPATIAL_SLOT_NONE
+                }
+            } else {
+                val beforeCount = spatialResolvedWindows(ui).size
+                val other = 1 - slot
+                val otherResolved = spatialResolveSlot(ui, other)
+                val currentResolved = spatialResolveSlot(ui, slot)
+                val otherRaw = if (other == 0) ui.spatialSlotA else ui.spatialSlotB
+                if (otherResolved?.id == value && otherRaw != Settings.SPATIAL_SLOT_AUTO) {
+                    // Selected app is already in the other explicit slot: swap when this slot had
+                    // another app, otherwise move it (clear the other slot).
+                    if (currentResolved != null && currentResolved.id != value) {
+                        val moved = currentResolved.id
+                        if (other == 0) {
+                            ui.spatialSlotA = moved
+                            settings.spatialSlotA = moved
+                        } else {
+                            ui.spatialSlotB = moved
+                            settings.spatialSlotB = moved
+                        }
+                    } else {
+                        if (other == 0) {
+                            ui.spatialSlotA = Settings.SPATIAL_SLOT_NONE
+                            settings.spatialSlotA = Settings.SPATIAL_SLOT_NONE
+                        } else {
+                            ui.spatialSlotB = Settings.SPATIAL_SLOT_NONE
+                            settings.spatialSlotB = Settings.SPATIAL_SLOT_NONE
+                        }
+                    }
+                }
+                if (slot == 0) {
+                    ui.spatialSlotA = value
+                    settings.spatialSlotA = value
+                } else {
+                    ui.spatialSlotB = value
+                    settings.spatialSlotB = value
+                }
+                if (beforeCount < 2 && spatialResolvedWindows(ui).size == 2) {
+                    ui.spatialSplit = Settings.SPATIAL_SPLIT_DEFAULT
+                    settings.spatialSplit = Settings.SPATIAL_SPLIT_DEFAULT
+                }
+            }
+            ui.spatialPickerSlot = null
+        }
+        override fun setSpatialSplit(ratio: Float) {
+            val value = Settings.snapSpatialSplit(ratio)
+            ui.spatialSplit = value
+            settings.spatialSplit = value
+        }
         override fun assistant() { this@CarRuntime.assistant() }
         override fun mediaPlayPause() = mediaTransport { media.playPause() }
         override fun mediaNext() = mediaTransport { media.next() }
@@ -1424,6 +1525,20 @@ class CarRuntime(
 
     /** Back key from the car. */
     fun back() {
+        val spatialDashboard = ui.shellStyle == Settings.STYLE_SPATIAL && ui.screen == CarScreen.Dashboard
+        // Back during the fullscreen cover transition cancels it instead of opening the app.
+        if (spatialDashboard && ui.spatialFullscreenPendingAppId != null) {
+            ui.spatialFullscreenPendingAppId = null
+            return
+        }
+        // Only consume Back for the Spatial picker while it can actually be on screen.
+        if (spatialDashboard && ui.spatialPickerSlot != null) {
+            ui.spatialPickerSlot = null
+            return
+        }
+        if (ui.spatialPickerSlot != null) ui.spatialPickerSlot = null
+        if (ui.spatialFullscreenPendingAppId != null) ui.spatialFullscreenPendingAppId = null
+        if (ui.screen !is CarScreen.App) ui.spatialFullscreenAppId = null
         if (ui.assistantVoice) {
             voiceAssistant?.dismiss()
             ui.assistantVoice = false
@@ -1433,12 +1548,22 @@ class CarRuntime(
         if (screenBack?.invoke() == true) return
         when (val s = ui.screen) {
             is CarScreen.App -> {
-                val conn = connections[s.appId]
-                // An app still connecting or that failed has no screen to go back in: leave it.
-                if (conn != null && conn.status == dev.caraalink.carapp.CarAppConnection.Status.READY) conn.back() else ui.screen = CarScreen.Dashboard
+                val fromSpatialFullscreen = ui.spatialFullscreenAppId == s.appId
+                ui.spatialFullscreenAppId = null
+                if (fromSpatialFullscreen) {
+                    // Opened from a Spatial window: return to the Dashboard with its split intact.
+                    ui.screen = CarScreen.Dashboard
+                } else {
+                    val conn = connections[s.appId]
+                    // An app still connecting or that failed has no screen to go back in: leave it.
+                    if (conn != null && conn.status == dev.caraalink.carapp.CarAppConnection.Status.READY) conn.back() else ui.screen = CarScreen.Dashboard
+                }
             }
             CarScreen.Launcher -> ui.screen = CarScreen.Dashboard
-            CarScreen.Dashboard -> Unit
+            CarScreen.Dashboard -> {
+                // Empty Spatial picker has no windows: Back exits to the app launcher.
+                if (spatialDashboard && spatialResolvedWindows(ui).isEmpty()) ui.screen = CarScreen.Launcher
+            }
         }
     }
 

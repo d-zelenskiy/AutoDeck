@@ -162,6 +162,21 @@ class Settings(context: Context) {
         get() = prefs.getFloat(SPATIAL_GLASS_FROST, SPATIAL_GLASS_DEFAULT).coerceIn(0f, 1f)
         set(v) = prefs.edit { putFloat(SPATIAL_GLASS_FROST, v.coerceIn(0f, 1f)) }
 
+    /** Spatial main-screen window slot A: "auto" (default resolution), "none" or an app id. */
+    var spatialSlotA: String
+        get() = prefs.getString(SPATIAL_SLOT_A, SPATIAL_SLOT_AUTO) ?: SPATIAL_SLOT_AUTO
+        set(v) = prefs.edit { putString(SPATIAL_SLOT_A, v) }
+
+    /** Spatial main-screen window slot B: "none" (default) or an app id. */
+    var spatialSlotB: String
+        get() = prefs.getString(SPATIAL_SLOT_B, SPATIAL_SLOT_NONE) ?: SPATIAL_SLOT_NONE
+        set(v) = prefs.edit { putString(SPATIAL_SLOT_B, v) }
+
+    /** Spatial split ratio (fraction for window A); sanitized to a valid resting ratio, never full. */
+    var spatialSplit: Float
+        get() = snapSpatialSplit(prefs.getFloat(SPATIAL_SPLIT, SPATIAL_SPLIT_DEFAULT))
+        set(v) = prefs.edit { putFloat(SPATIAL_SPLIT, snapSpatialSplit(v)) }
+
     /**
      * The car screen is Classic-only: any previously stored layout choice is forgotten, and
      * existing installs with another layout resolve to [LAYOUT_CLASSIC].
@@ -504,6 +519,22 @@ class Settings(context: Context) {
         /** Spatial Glass frost preference key; stored 0 (clear) … 1 (matte/frosted). */
         const val SPATIAL_GLASS_FROST = "spatial_glass_frost"
         const val SPATIAL_GLASS_DEFAULT = 0f
+        /** Spatial main-screen window slots and split preferences. */
+        const val SPATIAL_SLOT_A = "spatial_slot_a"
+        const val SPATIAL_SLOT_B = "spatial_slot_b"
+        const val SPATIAL_SPLIT = "spatial_split"
+        const val SPATIAL_SLOT_AUTO = "auto"
+        const val SPATIAL_SLOT_NONE = "none"
+        const val SPATIAL_SPLIT_DEFAULT = 0.5f
+        const val SPATIAL_SPLIT_MIN = 0.35f
+        const val SPATIAL_SPLIT_MAX = 0.65f
+        /** Clamps a split to the narrow resting range and snaps near the 35/50/65 presets. */
+        fun snapSpatialSplit(value: Float): Float {
+            val clamped = value.coerceIn(SPATIAL_SPLIT_MIN, SPATIAL_SPLIT_MAX)
+            val nearest = listOf(0.35f, 0.5f, 0.65f).minByOrNull { kotlin.math.abs(it - clamped) } ?: 0.5f
+            if (kotlin.math.abs(nearest - clamped) <= 0.025f) return nearest
+            return (kotlin.math.round(clamped * 20f) / 20f).coerceIn(SPATIAL_SPLIT_MIN, SPATIAL_SPLIT_MAX)
+        }
         // Color themes ported from AARE 1.6.0's built-in styles.
         const val STYLE_ANDROID_AUTO = "android_auto"
         const val STYLE_ANDROID_AUTO_2019 = "android_auto_2019"

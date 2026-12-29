@@ -155,6 +155,18 @@ class CarUiState {
     var musicWidgetSize by mutableStateOf(0.5f)
     /** Spatial Glass frost: 0 = Clear … 1 = matte/frosted. */
     var spatialGlassFrost by mutableStateOf(0f)
+    /** Spatial main-screen slot A value: "auto", "none" or an app id. */
+    var spatialSlotA by mutableStateOf(dev.caraalink.carapp.fauto.Settings.SPATIAL_SLOT_AUTO)
+    /** Spatial main-screen slot B value: "none" or an app id. */
+    var spatialSlotB by mutableStateOf(dev.caraalink.carapp.fauto.Settings.SPATIAL_SLOT_NONE)
+    /** Spatial split fraction for window A (resting ratio only, never full). */
+    var spatialSplit by mutableStateOf(dev.caraalink.carapp.fauto.Settings.SPATIAL_SPLIT_DEFAULT)
+    /** UI-only picker target slot (0/1) so Back closes the picker first. */
+    var spatialPickerSlot by mutableStateOf<Int?>(null)
+    /** App currently open fullscreen from a Spatial window; Back returns to the Dashboard. */
+    var spatialFullscreenAppId by mutableStateOf<String?>(null)
+    /** Pending fullscreen cover transition from a Spatial window; Back cancels it. */
+    var spatialFullscreenPendingAppId by mutableStateOf<String?>(null)
 
     fun app(id: String?): CarAppEntry? = apps.firstOrNull { it.id == id }
 }
@@ -177,4 +189,10 @@ interface CarActions {
     fun endCall()
     /** Navigate to a place (an address or a name) in the car's navigation app. */
     fun navigateTo(place: String)
+    /** Set or clear a Spatial main-screen window slot (0/1; null closes). */
+    fun setSpatialSlot(slot: Int, appId: String?)
+    /** Set the persisted resting Spatial split ratio (sanitized, never full). */
+    fun setSpatialSplit(ratio: Float)
+    /** Open an app fullscreen from a Spatial window so Back returns to the Dashboard split. */
+    fun openSpatialFullscreen(app: CarAppEntry) = openApp(app)
 }
